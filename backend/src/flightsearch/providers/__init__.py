@@ -5,6 +5,7 @@ from flightsearch.providers.base import (
     ProviderError,
     ProviderRequestError,
     ProviderResponseError,
+    ProviderThrottledError,
     ProviderUnavailableError,
 )
 from flightsearch.providers.rate_limit import RateLimiter
@@ -14,6 +15,7 @@ __all__ = [
     "ProviderError",
     "ProviderRequestError",
     "ProviderResponseError",
+    "ProviderThrottledError",
     "ProviderUnavailableError",
     "RateLimiter",
 ]

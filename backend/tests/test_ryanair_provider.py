@@ -1,6 +1,6 @@
 import json
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +13,12 @@ from flightsearch.providers import (
     FlightPriceProvider,
     ProviderRequestError,
     ProviderResponseError,
+    ProviderThrottledError,
     ProviderUnavailableError,
     RateLimiter,
 )
 from flightsearch.providers.ryanair import RyanairProvider
-from flightsearch.providers.ryanair.provider import month_starts
+from flightsearch.providers.ryanair.provider import month_starts, retry_after_seconds
 from flightsearch.reference import InMemoryAirportRepository
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ryanair"
@@ -138,9 +139,9 @@ async def test_retries_server_errors_and_network_failures(
 async def test_gives_up_after_the_last_attempt(
     ryanair: RyanairProvider, respx_mock: respx.MockRouter
 ) -> None:
-    route = respx_mock.get(URL).mock(return_value=httpx.Response(429))
+    route = respx_mock.get(URL).mock(return_value=httpx.Response(503))
 
-    with pytest.raises(ProviderUnavailableError, match="HTTP 429"):
+    with pytest.raises(ProviderUnavailableError, match="HTTP 503"):
         await ryanair.get_daily_fares(SOF, BGY, date(2026, 12, 1), date(2026, 12, 31))
     assert route.call_count == 3
 
@@ -289,3 +290,166 @@ async def test_rate_limiter_spaces_out_calls() -> None:
 def test_rate_limiter_rejects_a_negative_interval() -> None:
     with pytest.raises(ValueError, match="negative"):
         RateLimiter(-1)
+
+
+# --- Throttling ------------------------------------------------------------------------
+
+
+class Clock:
+    """A wall clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def fake_time() -> FakeTime:
+    return FakeTime()
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+async def throttled_ryanair(fake_time: FakeTime, clock: Clock) -> AsyncIterator[RyanairProvider]:
+    limiter = RateLimiter(0, clock=fake_time.clock, sleep=fake_time.sleep)
+    async with httpx.AsyncClient() as client:
+        yield RyanairProvider(client, rate_limiter=limiter, backoff_seconds=0, clock=clock)
+
+
+def too_many(retry_after: str | None = None) -> httpx.Response:
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    return httpx.Response(429, headers=headers)
+
+
+async def fetch_december(ryanair: RyanairProvider) -> list[Any]:
+    return await ryanair.get_daily_fares(SOF, BGY, date(2026, 12, 1), date(2026, 12, 31))
+
+
+async def test_short_retry_after_pauses_then_retries(
+    throttled_ryanair: RyanairProvider, fake_time: FakeTime, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL).mock(
+        side_effect=responses(too_many("5"), httpx.Response(200, json=DECEMBER))
+    )
+
+    legs = await fetch_december(throttled_ryanair)
+
+    assert len(legs) == 24
+    assert route.call_count == 2
+    assert fake_time.sleeps == [5]  # the limiter held the retry back for Retry-After
+
+
+async def test_repeated_short_retry_after_ends_in_a_cooldown(
+    throttled_ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL).mock(return_value=too_many("1"))
+
+    with pytest.raises(ProviderThrottledError, match="429") as caught:
+        await fetch_december(throttled_ryanair)
+
+    assert route.call_count == 3
+    assert caught.value.retry_after == 60
+
+
+async def test_long_retry_after_starts_a_cooldown_without_retrying(
+    throttled_ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL).mock(return_value=too_many("120"))
+
+    with pytest.raises(ProviderThrottledError) as caught:
+        await fetch_december(throttled_ryanair)
+
+    assert route.call_count == 1
+    assert caught.value.retry_after == 120
+
+
+async def test_429_without_retry_after_cools_down_for_a_minute(
+    throttled_ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(URL).mock(return_value=too_many())
+
+    with pytest.raises(ProviderThrottledError) as caught:
+        await fetch_december(throttled_ryanair)
+    assert caught.value.retry_after == 60
+
+
+async def test_403_blocks_requests_until_the_cooldown_ends(
+    throttled_ryanair: RyanairProvider, clock: Clock, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL).mock(
+        side_effect=responses(httpx.Response(403), httpx.Response(200, json=DECEMBER))
+    )
+
+    with pytest.raises(ProviderThrottledError, match="403") as caught:
+        await fetch_december(throttled_ryanair)
+    assert caught.value.retry_after == 300
+
+    # During the cooldown: fails at once, nothing is sent.
+    clock.now += timedelta(seconds=299)
+    with pytest.raises(ProviderThrottledError, match="cooling down"):
+        await fetch_december(throttled_ryanair)
+    assert route.call_count == 1
+
+    # After it: requests go out again.
+    clock.now += timedelta(seconds=2)
+    assert len(await fetch_december(throttled_ryanair)) == 24
+    assert route.call_count == 2
+
+
+async def test_throttling_is_logged(
+    throttled_ryanair: RyanairProvider,
+    respx_mock: respx.MockRouter,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    respx_mock.get(URL).mock(return_value=httpx.Response(403))
+
+    with pytest.raises(ProviderThrottledError):
+        await fetch_december(throttled_ryanair)
+    assert "HTTP 403" in caplog.text
+    assert "300 s" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        (None, None),
+        ("5", 5.0),
+        (" 30 ", 30.0),
+        ("Mon, 09 Nov 2026 12:02:00 GMT", 120.0),
+        ("Mon, 09 Nov 2026 11:00:00 GMT", 0.0),  # already past
+        ("soon", None),
+        ("-5", None),
+    ],
+)
+def test_retry_after_seconds(header: str | None, expected: float | None) -> None:
+    assert retry_after_seconds(header, NOW) == expected
+
+
+async def test_rate_limiter_pause_holds_back_the_next_call() -> None:
+    time = FakeTime()
+    limiter = RateLimiter(0.1, clock=time.clock, sleep=time.sleep)
+
+    await limiter.wait()
+    limiter.pause(5)
+    await limiter.wait()
+
+    assert time.sleeps == [5]
+
+
+def test_rate_limiter_pause_never_shortens_a_wait() -> None:
+    time = FakeTime()
+    limiter = RateLimiter(0, clock=time.clock, sleep=time.sleep)
+    limiter.pause(30)
+    limiter.pause(5)
+    assert limiter._next_allowed == time.now + 30
+
+
+def test_rate_limiter_rejects_a_negative_pause() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        RateLimiter(1).pause(-1)

@@ -33,8 +33,20 @@ class RateLimiter:
     async def wait(self) -> None:
         """Return once the caller is allowed to make its request."""
         async with self._lock:
-            now = self._clock()
-            if self._next_allowed is not None and now < self._next_allowed:
+            # A loop, not a single check: `pause()` may push the next slot back while
+            # we sleep, and the provider must not send the moment the old slot arrives.
+            while self._next_allowed is not None and (now := self._clock()) < self._next_allowed:
                 await self._sleep(self._next_allowed - now)
-                now = self._next_allowed
-            self._next_allowed = now + self._interval
+            self._next_allowed = self._clock() + self._interval
+
+    def pause(self, seconds: float) -> None:
+        """Hold back every request, waiting or future, for at least `seconds` from now.
+
+        Used when the provider asks us to slow down (HTTP 429 with `Retry-After`).
+        Never shortens a wait that's already longer.
+        """
+        if seconds < 0:
+            raise ValueError(f"Pause can't be negative, got {seconds}")
+        until = self._clock() + seconds
+        if self._next_allowed is None or until > self._next_allowed:
+            self._next_allowed = until

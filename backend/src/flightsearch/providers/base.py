@@ -20,6 +20,17 @@ class ProviderUnavailableError(ProviderError):
     """Network failure, server error or rate limiting that persisted through every retry."""
 
 
+class ProviderThrottledError(ProviderUnavailableError):
+    """The provider told us to slow down (HTTP 429) or blocked us (HTTP 403).
+
+    `retry_after` is how many seconds the adapter will refuse to send requests for.
+    """
+
+    def __init__(self, provider: Provider, message: str, *, retry_after: float) -> None:
+        super().__init__(provider, message)
+        self.retry_after = retry_after
+
+
 class ProviderRequestError(ProviderError):
     """The provider rejected the request (a 4xx other than 429). Retrying won't help."""
 
