@@ -27,7 +27,7 @@ from flightsearch.domain.search_request import (
     SearchRequest,
     StayRange,
 )
-from flightsearch.domain.trip import Trip
+from flightsearch.domain.trip import Trip, nights_between
 
 __all__ = [
     "BASE_CURRENCY",
@@ -56,6 +56,7 @@ __all__ = [
     "Trip",
     "UnknownCurrencyError",
     "great_circle_km",
+    "nights_between",
     "normalize_iata",
     "sum_prices",
 ]

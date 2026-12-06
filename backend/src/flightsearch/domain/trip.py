@@ -9,6 +9,16 @@ from flightsearch.domain.leg import Leg, PriceConfidence
 from flightsearch.domain.money import ExchangeRates, Money, has_mixed_currencies, sum_prices
 
 
+def nights_between(outbound: Journey, inbound: Journey) -> int:
+    """Nights at the destination: the return's departure date minus the outbound's
+    arrival date, both local dates at the destination. See `Trip.nights`.
+
+    A function of its own so the itinerary builder can check a stay range before
+    building a Trip.
+    """
+    return (inbound.departure.date() - outbound.arrival.date()).days
+
+
 @dataclass(frozen=True, slots=True)
 class Trip:
     """An outbound journey and, for a round trip, an inbound (return) journey.
@@ -54,7 +64,7 @@ class Trip:
         """
         if self.inbound is None:
             return None
-        return (self.inbound.departure.date() - self.outbound.arrival.date()).days
+        return nights_between(self.outbound, self.inbound)
 
     def total_price(self, rates: ExchangeRates | None = None) -> Money | None:
         """Sum of every leg's price; see `money.sum_prices` for the currency rules.

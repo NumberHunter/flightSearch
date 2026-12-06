@@ -186,16 +186,17 @@ class BeThereOn:
     """Be at the destination for the whole of `target`, without flying that day.
 
     The outbound must arrive before `target` and the return must depart after it, both
-    as local dates at the destination. A return is always required, so unlike the other
-    modes `stay=None` means "no limit on nights", not one-way.
+    as local dates at the destination. A return is always required, and so is the stay
+    range: the user is asked for minimum and maximum nights, which also bounds how far
+    before and after the target to search.
     """
 
     target: date
-    stay: StayRange | None = None
+    stay: StayRange
     depart: DateWindow | None = None
 
     def __post_init__(self) -> None:
-        if self.stay is not None and self.stay.max_nights < BE_THERE_MIN_NIGHTS:
+        if self.stay.max_nights < BE_THERE_MIN_NIGHTS:
             raise ValueError(
                 f"Being there on {self.target.isoformat()} needs at least "
                 f"{BE_THERE_MIN_NIGHTS} nights, but max_nights is {self.stay.max_nights}"

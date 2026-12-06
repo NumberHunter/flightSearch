@@ -172,7 +172,7 @@ def test_flexible_dates_rejects_return_window_too_early_for_min_stay() -> None:
 
 
 def test_be_there_on_avoids_flying_on_the_target_date() -> None:
-    dates = BeThereOn(DEC_10)
+    dates = BeThereOn(DEC_10, StayRange(2, 5))
     assert dates.latest_arrival_date == date(2026, 12, 9)
     assert dates.earliest_return_date == date(2026, 12, 11)
     assert dates.is_round_trip
@@ -195,7 +195,12 @@ def test_be_there_on_rejects_a_stay_shorter_than_two_nights() -> None:
 
 def test_be_there_on_rejects_departure_window_starting_on_the_target() -> None:
     with pytest.raises(ValueError, match="not before the target"):
-        BeThereOn(DEC_10, depart=DateWindow(DEC_10, DEC_20))
+        BeThereOn(DEC_10, StayRange(2, 5), DateWindow(DEC_10, DEC_20))
+
+
+def test_be_there_on_requires_a_stay_range() -> None:
+    with pytest.raises(TypeError):
+        BeThereOn(DEC_10)  # type: ignore[call-arg]
 
 
 # --- SearchRequest ---------------------------------------------------------------------
