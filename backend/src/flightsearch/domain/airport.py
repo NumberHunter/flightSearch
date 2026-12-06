@@ -57,3 +57,26 @@ class Airport:
 
     def distance_km(self, other: Airport) -> float:
         return great_circle_km(self.latitude, self.longitude, other.latitude, other.longitude)
+
+
+@dataclass(frozen=True, slots=True)
+class AirportGroup:
+    """A named set of airports searched together, e.g. MIL = BGY + LIN + MXP.
+
+    `code` is canonical: upper-case letters or digits, as `GroupSpec` normalizes it.
+    """
+
+    code: str
+    name: str
+    airports: frozenset[Airport]
+
+    def __post_init__(self) -> None:
+        if not (self.code and self.code.isascii() and self.code.isalnum()):
+            raise ValueError(f"Group code must be letters or digits: {self.code!r}")
+        if self.code != self.code.upper():
+            raise ValueError(f"Group code must be upper-case: {self.code!r}")
+        if not self.name.strip():
+            raise ValueError(f"Group {self.code} needs a name")
+        object.__setattr__(self, "airports", frozenset(self.airports))
+        if not self.airports:
+            raise ValueError(f"Group {self.code} needs at least one airport")

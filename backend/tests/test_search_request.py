@@ -63,10 +63,14 @@ def test_radius_spec() -> None:
     assert spec.km == 150
 
 
-@pytest.mark.parametrize("km", [0, -10, float("nan"), float("inf")])
+@pytest.mark.parametrize("km", [0, -10, float("nan"), float("inf"), 500.5])
 def test_radius_spec_rejects_a_bad_radius(km: float) -> None:
     with pytest.raises(ValueError, match="Radius"):
         RadiusSpec("VAR", km)
+
+
+def test_radius_spec_allows_up_to_500_km() -> None:
+    assert RadiusSpec("VAR", 500).km == 500
 
 
 # --- DateWindow and StayRange ----------------------------------------------------------

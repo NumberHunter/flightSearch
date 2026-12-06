@@ -1,0 +1,73 @@
+"""Turning a request's location specs into the airports to search.
+
+`SearchRequest` stores what the user asked for ("any Milan airport", "within 150 km
+of Varna"), so a saved search picks up changes to groups and airports. This resolver
+looks the specs up in the reference data just before a search runs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from flightsearch.domain import (
+    Airport,
+    AirportSpec,
+    GroupSpec,
+    LocationSpec,
+    RadiusSpec,
+    SearchRequest,
+)
+from flightsearch.reference.airports import AirportRepository
+from flightsearch.reference.groups import AirportGroupRepository
+
+
+class LocationOverlapError(ValueError):
+    """The origin and destination sets share airports."""
+
+    def __init__(self, shared: frozenset[Airport]) -> None:
+        self.shared = shared
+        codes = ", ".join(sorted(airport.iata for airport in shared))
+        super().__init__(f"These airports are in both the origin and the destination: {codes}")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedLocations:
+    """A request's origin and destination airports. Never empty, never overlapping."""
+
+    origins: frozenset[Airport]
+    destinations: frozenset[Airport]
+
+
+class LocationResolver:
+    def __init__(self, airports: AirportRepository, groups: AirportGroupRepository) -> None:
+        self._airports = airports
+        self._groups = groups
+
+    def resolve(self, specs: Iterable[LocationSpec]) -> frozenset[Airport]:
+        """Every airport the specs cover, merged into one set.
+
+        Raises UnknownAirportError or UnknownGroupError for codes not in the data.
+        """
+        found: set[Airport] = set()
+        for spec in specs:
+            match spec:
+                case AirportSpec(code=code):
+                    found.add(self._airports.get(code))
+                case GroupSpec(group=code):
+                    found.update(self._groups.get(code).airports)
+                case RadiusSpec(code=code, km=km):
+                    centre = self._airports.get(code)
+                    # The centre is 0 km from itself, so it's always included.
+                    found.update(
+                        self._airports.within_radius(centre.latitude, centre.longitude, km)
+                    )
+        return frozenset(found)
+
+    def resolve_request(self, request: SearchRequest) -> ResolvedLocations:
+        """Both sides of a request. Raises LocationOverlapError if they share airports."""
+        origins = self.resolve(request.origin)
+        destinations = self.resolve(request.destination)
+        if shared := origins & destinations:
+            raise LocationOverlapError(shared)
+        return ResolvedLocations(origins, destinations)

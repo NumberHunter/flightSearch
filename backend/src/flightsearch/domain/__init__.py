@@ -1,6 +1,6 @@
 """Domain model: pure data types and rules, with no I/O."""
 
-from flightsearch.domain.airport import Airport, great_circle_km, normalize_iata
+from flightsearch.domain.airport import Airport, AirportGroup, great_circle_km, normalize_iata
 from flightsearch.domain.journey import Journey
 from flightsearch.domain.leg import Leg, PriceConfidence, Provider
 from flightsearch.domain.money import (
@@ -35,6 +35,7 @@ __all__ = [
     "DEFAULT_MIN_CONNECTION",
     "MAX_SUPPORTED_STOPS",
     "Airport",
+    "AirportGroup",
     "AirportSpec",
     "BeThereOn",
     "CurrencyMismatchError",

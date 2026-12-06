@@ -50,11 +50,16 @@ class GroupSpec:
         object.__setattr__(self, "group", group)
 
 
+# Enough for "anywhere I could drive to". Every airport in a radius costs a route-list
+# lookup the first time it's seen, so the cap keeps a search's fan-out in check.
+MAX_RADIUS_KM = 500.0
+
+
 @dataclass(frozen=True, slots=True)
 class RadiusSpec:
     """Every airport within `km` kilometres of an airport, e.g. 150 km around VAR.
 
-    The centre airport itself is included.
+    The centre airport itself is included. At most `MAX_RADIUS_KM`.
     """
 
     code: str
@@ -64,6 +69,8 @@ class RadiusSpec:
         object.__setattr__(self, "code", normalize_iata(self.code))
         if not math.isfinite(self.km) or self.km <= 0:
             raise ValueError(f"Radius must be a positive number of km, got {self.km}")
+        if self.km > MAX_RADIUS_KM:
+            raise ValueError(f"Radius can be at most {MAX_RADIUS_KM:g} km, got {self.km:g}")
 
 
 LocationSpec = AirportSpec | GroupSpec | RadiusSpec

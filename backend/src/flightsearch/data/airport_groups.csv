@@ -1,0 +1,23 @@
+code,name,airports
+BG,Bulgaria,BOJ PDV SOF VAR
+BCN,Barcelona,BCN GRO REU
+BER,Berlin,BER
+BRU,Brussels,BRU CRL
+BUD,Budapest,BUD
+DUB,Dublin,DUB
+DUS,Düsseldorf,DUS NRN
+FRA,Frankfurt,FRA HHN
+GLA,Glasgow,GLA PIK
+HAM,Hamburg,HAM LBC
+LIS,Lisbon,LIS
+LON,London,LCY LGW LHR LTN SEN STN
+MAD,Madrid,MAD
+MIL,Milan,BGY LIN MXP
+NAP,Naples,NAP
+OSL,Oslo,OSL TRF
+PAR,Paris,BVA CDG ORY
+ROM,Rome,CIA FCO
+STO,Stockholm,ARN BMA NYO VST
+VEN,Venice,TSF VCE
+VIE,Vienna,VIE
+WAW,Warsaw,WAW WMI
