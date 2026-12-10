@@ -76,6 +76,7 @@ class RyanairProvider:
     """
 
     provider = Provider.RYANAIR
+    lists_every_flight = True
 
     def __init__(
         self,

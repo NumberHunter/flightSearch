@@ -7,8 +7,11 @@ they were fetched. When you re-capture a file, update its date here.
 
 None of these endpoints needed cookies, tokens or special headers on 2026-12-06. A
 plain `curl` with `User-Agent: flightsearch/0.1` got HTTP 200. About 15 requests
-spaced roughly a second apart caused no throttling. The rate limit hasn't been
-tested.
+spaced roughly a second apart caused no throttling. On 2026-12-10 two bursts of 10
+`GetLowestDailyFares` requests (back to back, then 0.15 s apart) all returned 200 with
+no rate-limit headers. The homepage also answered `flightsearch/0.1` with 200 that
+day. SOF→ORY returned `[]` that day, although `validRoutes` lists it until
+2027-01-30: the route list and the fares can disagree.
 
 | File | Endpoint | Fetched |
 |---|---|---|

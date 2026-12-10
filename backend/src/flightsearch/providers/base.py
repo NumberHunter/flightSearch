@@ -49,6 +49,15 @@ class FlightPriceProvider(Protocol):
     @property
     def provider(self) -> Provider: ...
 
+    @property
+    def lists_every_flight(self) -> bool:
+        """Whether `get_flights_for_day` returns every departure that day.
+
+        False when the airline only lets us see the cheapest flight of each day
+        (easyJet), so callers and the UI mustn't read a short list as "no other flights".
+        """
+        ...
+
     async def get_daily_fares(
         self,
         origin: Airport,

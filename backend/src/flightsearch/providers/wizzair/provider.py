@@ -92,6 +92,7 @@ class WizzAirProvider:
     """
 
     provider = Provider.WIZZAIR
+    lists_every_flight = True
 
     def __init__(
         self,
