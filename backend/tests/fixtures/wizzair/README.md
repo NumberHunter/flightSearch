@@ -47,7 +47,8 @@ according to the `flywizz` library. It isn't needed.
   HTTP 405, so the adapter can't read the version from it, and we don't pretend to be
   a browser.
 - **Adapter behaviour (owner, 2026-12-07):** the version is a manual setting,
-  `WizzAirProvider(api_version=...)`, defaulting to `29.29.0`. A 404 raises an error
+  `WizzAirProvider(api_version=...)`, defaulting to the version last read from the homepage
+  (`29.31.0` on 2026-12-10, two versions on from the fixtures' `29.29.0`). A 404 raises an error
   saying to look up the current version in the homepage's `apiUrl` and update it.
 - `https://www.wizzair.com/buildnumber`, which older libraries use, now returns
   404.

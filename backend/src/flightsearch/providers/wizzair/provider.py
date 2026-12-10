@@ -48,8 +48,9 @@ from flightsearch.providers.wizzair.parsing import (
     validation_codes,
 )
 
-# Read from the homepage's `window.__NUXT__.config.apiUrl` on 2026-12-06.
-DEFAULT_API_VERSION = "29.29.0"
+# Read from the homepage's `window.__NUXT__.config.apiUrl` on 2026-12-10 (it was 29.29.0
+# on 2026-12-06). Update it when requests start failing with HTTP 404.
+DEFAULT_API_VERSION = "29.31.0"
 API_URL = "https://be.wizzair.com/{version}/Api/{path}"
 TIMETABLE_PATH = "search/timetableV2"
 SMART_SEARCH_PATH = "search/SmartSearchCheapFlightsV2"

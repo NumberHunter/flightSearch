@@ -19,7 +19,7 @@ from flightsearch.providers import (
     RateLimiter,
 )
 from flightsearch.providers.wizzair import WizzAirProvider
-from flightsearch.providers.wizzair.provider import date_windows
+from flightsearch.providers.wizzair.provider import DEFAULT_API_VERSION, date_windows
 from flightsearch.reference import InMemoryAirportRepository
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wizzair"
@@ -29,7 +29,7 @@ VAR, BGY, LTN, LGW, SOF, MAD = (
 )
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 
-API = "https://be.wizzair.com/29.29.0/Api/"
+API = f"https://be.wizzair.com/{DEFAULT_API_VERSION}/Api/"
 TIMETABLE = API + "search/timetableV2"
 SMART_SEARCH = API + "search/SmartSearchCheapFlightsV2"
 MAP = API + "asset/map"
