@@ -1,4 +1,4 @@
-"""Reference data: airports, airport groups, and resolving locations to airports.
+"""Reference data: airports, airport groups, resolving locations, and exchange rates.
 
 The route network comes later.
 """
@@ -8,6 +8,11 @@ from flightsearch.reference.airports import (
     AirportRepository,
     InMemoryAirportRepository,
     UnknownAirportError,
+)
+from flightsearch.reference.exchange_rates import (
+    ExchangeRateError,
+    fetch_ecb_rates,
+    parse_ecb_daily,
 )
 from flightsearch.reference.groups import (
     AirportGroupRepository,
@@ -24,6 +29,7 @@ __all__ = [
     "AirportDataError",
     "AirportGroupRepository",
     "AirportRepository",
+    "ExchangeRateError",
     "InMemoryAirportGroupRepository",
     "InMemoryAirportRepository",
     "LocationOverlapError",
@@ -31,4 +37,6 @@ __all__ = [
     "ResolvedLocations",
     "UnknownAirportError",
     "UnknownGroupError",
+    "fetch_ecb_rates",
+    "parse_ecb_daily",
 ]

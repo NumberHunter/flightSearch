@@ -43,8 +43,12 @@ according to the `flywizz` library. It isn't needed.
 - The homepage HTML (2.1 MB) has a `<script>` that sets `window.__NUXT__.config`,
   which includes `apiUrl:"https://be.wizzair.com/29.29.0/Api"`.
 - `homepage_nuxt_config.html` is that one `<script>` element, unchanged except that Wizz Air's keys are `REDACTED`.
-- **Planned adapter behaviour:** read the version from the homepage. If the API
-  returns 404, read it again and retry once.
+- The homepage answers non-browser clients (our `flightsearch/0.1` user agent) with
+  HTTP 405, so the adapter can't read the version from it, and we don't pretend to be
+  a browser.
+- **Adapter behaviour (owner, 2026-12-07):** the version is a manual setting,
+  `WizzAirProvider(api_version=...)`, defaulting to `29.29.0`. A 404 raises an error
+  saying to look up the current version in the homepage's `apiUrl` and update it.
 - `https://www.wizzair.com/buildnumber`, which older libraries use, now returns
   404.
 
