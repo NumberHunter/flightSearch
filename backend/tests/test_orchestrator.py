@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from search_helpers import AIRPORTS, BGY, MXP, SOF, STN, VAR, daily, leg, request
+from search_helpers import AIRPORTS, BGY, MXP, SOF, STN, VAR, FakeAirline, daily, leg, request
 
 from flightsearch.domain import (
     Airport,
@@ -24,7 +23,6 @@ from flightsearch.domain import (
     Provider,
     StayRange,
 )
-from flightsearch.providers import ProviderUnavailableError
 from flightsearch.reference import (
     ExchangeRateError,
     InMemoryAirportGroupRepository,
@@ -33,9 +31,11 @@ from flightsearch.reference import (
 )
 from flightsearch.search import (
     AllAirlinesFailedError,
+    FlightRef,
     NoPossibleDatesError,
     Orchestrator,
     PastDatesError,
+    RefreshFailedError,
     UnsupportedSearchError,
 )
 
@@ -46,58 +46,6 @@ RESOLVER = LocationResolver(AIRPORTS, InMemoryAirportGroupRepository.load_defaul
 
 def d(day: int) -> date:
     return date(2026, 12, day)
-
-
-class FakeAirline:
-    """Serves whatever legs it's given, and flies exactly the routes they use."""
-
-    def __init__(
-        self,
-        legs: Sequence[Leg] = (),
-        *,
-        provider: Provider = Provider.RYANAIR,
-        other_flights: Sequence[Leg] = (),
-        lists_every_flight: bool = True,
-        routes_fail: bool = False,
-        fares_fail_from: Sequence[Airport] = (),
-    ) -> None:
-        self.legs = list(legs)
-        self.provider = provider
-        self.other_flights = list(other_flights)
-        self.lists_every_flight = lists_every_flight
-        self.routes_fail = routes_fail
-        self.fares_fail_from = fares_fail_from
-        self.fare_calls: list[tuple[str, str, date, date]] = []
-        self.flight_calls: list[tuple[str, str, date]] = []
-
-    async def get_routes(self, origin: Airport) -> list[str]:
-        if self.routes_fail:
-            raise ProviderUnavailableError(self.provider, "routes down")
-        return sorted({leg.destination.iata for leg in self.legs if leg.origin == origin})
-
-    async def get_daily_fares(
-        self,
-        origin: Airport,
-        destination: Airport,
-        date_from: date,
-        date_to: date,
-        currency: str = "EUR",
-    ) -> list[Leg]:
-        self.fare_calls.append((origin.iata, destination.iata, date_from, date_to))
-        if origin in self.fares_fail_from:
-            raise ProviderUnavailableError(self.provider, "fares down")
-        return [
-            leg
-            for leg in self.legs
-            if (leg.origin, leg.destination) == (origin, destination)
-            and date_from <= leg.departure.date() <= date_to
-        ]
-
-    async def get_flights_for_day(
-        self, origin: Airport, destination: Airport, day: date
-    ) -> list[Leg]:
-        self.flight_calls.append((origin.iata, destination.iata, day))
-        return self.other_flights
 
 
 def orchestrator(
@@ -388,3 +336,78 @@ async def test_impossible_requests_raise_before_any_lookup() -> None:
 def test_needs_at_least_one_airline() -> None:
     with pytest.raises(ValueError, match="at least one airline"):
         orchestrator()
+
+
+# --- Refreshing a trip -----------------------------------------------------------------
+
+OUT = leg(SOF, BGY, "2026-12-05 11:30", "2026-12-05 12:35", "10.00")
+OTHER_OUT = leg(SOF, BGY, "2026-12-05 06:30", "2026-12-05 07:35", "5.00")
+BACK = leg(BGY, SOF, "2026-12-08 13:00", "2026-12-08 16:10", "50.00")
+
+
+def ref(flight: Leg, provider: Provider = Provider.RYANAIR) -> FlightRef:
+    return FlightRef(provider, flight.origin, flight.destination, flight.departure, flight.arrival)
+
+
+async def test_refresh_asks_again_for_only_the_trips_flights() -> None:
+    airline = FakeAirline([OUT, BACK, *daily(SOF, BGY, d(6), d(9))])
+
+    refreshed = await orchestrator(airline).refresh([ref(OUT)], [ref(BACK)])
+
+    assert refreshed.trip.outbound.legs == (OUT,)
+    assert refreshed.trip.inbound is not None and refreshed.trip.inbound.legs == (BACK,)
+    assert refreshed.warnings == ()
+    assert refreshed.rates is RATES
+    assert sorted(airline.fare_calls) == [("BGY", "SOF", d(8), d(8)), ("SOF", "BGY", d(5), d(5))]
+    assert airline.refreshes == [True, True]
+
+
+async def test_refresh_never_shows_another_flights_price() -> None:
+    timetable = leg(SOF, BGY, "2026-12-05 11:30", "2026-12-05 12:35", None)
+    airline = FakeAirline([OTHER_OUT], other_flights=[timetable])
+
+    refreshed = await orchestrator(airline).refresh([ref(OUT)])
+
+    assert refreshed.trip.outbound.legs == (timetable,)
+    assert "price can't be seen" in refreshed.warnings[0]
+
+
+async def test_refresh_says_when_a_flight_is_gone() -> None:
+    airline = FakeAirline([OTHER_OUT], other_flights=[OTHER_OUT])
+
+    refreshed = await orchestrator(airline).refresh([ref(OUT)])
+
+    flight = refreshed.trip.outbound.legs[0]
+    assert (flight.departure, flight.price) == (OUT.departure, None)
+    assert "no longer listed" in refreshed.warnings[0]
+
+
+async def test_refresh_doesnt_call_a_flight_gone_when_only_the_cheapest_is_visible() -> None:
+    airline = FakeAirline(
+        [OTHER_OUT],
+        provider=Provider.EASYJET,
+        other_flights=[OTHER_OUT],
+        lists_every_flight=False,
+    )
+
+    refreshed = await orchestrator(airline).refresh([ref(OUT, Provider.EASYJET)])
+
+    assert refreshed.trip.outbound.legs[0].price is None
+    assert "price can't be seen" in refreshed.warnings[0]
+
+
+async def test_refresh_fails_when_the_airline_does() -> None:
+    airline = FakeAirline([OUT], fares_fail_from=[SOF])
+
+    with pytest.raises(RefreshFailedError, match="Ryanair couldn't be checked"):
+        await orchestrator(airline).refresh([ref(OUT)])
+
+
+async def test_refresh_rejects_departed_flights_and_unused_airlines() -> None:
+    airline = FakeAirline([OUT])
+
+    with pytest.raises(PastDatesError):
+        await orchestrator(airline, now=datetime(2026, 12, 6, tzinfo=UTC)).refresh([ref(OUT)])
+    with pytest.raises(ValueError, match="easyJet isn't one of the airlines"):
+        await orchestrator(airline).refresh([ref(OUT, Provider.EASYJET)])
+    assert airline.fare_calls == []

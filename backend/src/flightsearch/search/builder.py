@@ -17,17 +17,16 @@ from datetime import datetime
 from decimal import Decimal
 
 from flightsearch.domain import (
-    BASE_CURRENCY,
     Airport,
     ExchangeRates,
     Journey,
     Leg,
-    PriceConfidence,
     SearchRequest,
     Trip,
 )
 from flightsearch.search.constraints import Constraints, compile_constraints
 from flightsearch.search.journeys import build_journeys
+from flightsearch.search.totals import trip_total
 
 # Trips rank by group first, whatever their prices: fully priced, then fully priced but with
 # a currency that can't be converted, then "check price".
@@ -103,30 +102,18 @@ def rank_key(trip: Trip, rates: ExchangeRates | None = None) -> RankKey:
     next in the key, by currency, so two trips in the same currency still rank cheapest
     first.
     """
-    euros = Decimal(0)
-    unconverted: dict[str, Decimal] = {}
-    for leg in trip.legs:
-        if leg.price is None:
-            continue
-        price = leg.price
-        if price.currency == BASE_CURRENCY:
-            euros += price.amount
-        elif rates is not None and rates.covers(price.currency):
-            euros += rates.convert(price, BASE_CURRENCY).amount
-        else:
-            unconverted[price.currency] = unconverted.get(price.currency, Decimal(0)) + price.amount
-
-    if trip.price_confidence is PriceConfidence.CHECK:
+    total = trip_total(trip, rates)
+    if total.check_price:
         group = _CHECK
-    elif unconverted:
+    elif total.unconverted:
         group = _NOT_COMPARABLE
     else:
         group = _PRICED
     returning = trip.inbound.departure if trip.inbound is not None else trip.outbound.departure
     return (
         group,
-        euros,
-        tuple(sorted(unconverted.items())),
+        Decimal(0) if total.euros is None else total.euros.amount,
+        tuple((price.currency, price.amount) for price in total.unconverted),
         trip.outbound.departure,
         returning,
     )

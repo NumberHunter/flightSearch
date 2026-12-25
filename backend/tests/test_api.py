@@ -1,0 +1,193 @@
+"""The HTTP API with fake airlines: no network, no Redis."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from search_helpers import SOF, STN, FakeAirline, leg
+
+from flightsearch.api import create_app
+from flightsearch.bootstrap import load_reference_data
+from flightsearch.domain import ExchangeRates, Provider
+from flightsearch.search import Orchestrator
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+OUT = leg(SOF, STN, "2026-12-05 22:00", "2026-12-05 23:20", "10.00")
+BACK = leg(STN, SOF, "2026-12-09 06:00", "2026-12-09 11:00", "8.00", currency="GBP")
+EXACT = {"type": "exact", "depart": "2026-12-05", "return": "2026-12-09"}
+
+
+async def load_rates() -> ExchangeRates:
+    return ExchangeRates(date(2026, 12, 1), {"GBP": Decimal("0.80")})
+
+
+@pytest.fixture
+def airline() -> FakeAirline:
+    # The legs say "synthetic", so the airline must too for a refresh to find it.
+    return FakeAirline([OUT, BACK], provider=Provider.SYNTHETIC)
+
+
+@pytest.fixture
+def client(airline: FakeAirline) -> Iterator[TestClient]:
+    @asynccontextmanager
+    async def open_fake() -> AsyncIterator[Orchestrator]:
+        yield Orchestrator([airline], load_reference_data().resolver, load_rates, clock=lambda: NOW)
+
+    with TestClient(create_app(open_fake)) as client:
+        yield client
+
+
+def body(dates: dict[str, Any] = EXACT, **overrides: Any) -> dict[str, Any]:
+    return {"origin": ["SOF"], "destination": ["LON"], "dates": dates, **overrides}
+
+
+# --- Searching -------------------------------------------------------------------------
+
+
+def test_a_search_returns_trips_with_totals(client: TestClient) -> None:
+    response = client.post("/searches", json=body())
+
+    assert response.status_code == 200
+    result = response.json()
+    [trip] = result["trips"]
+    assert trip["nights"] == 4
+    assert trip["total"] == {
+        "euros": {"amount": "20.00", "currency": "EUR"},
+        "unconverted": [],
+        "is_estimate": True,
+        "check_price": False,
+    }
+    [flight] = trip["inbound"]["legs"]
+    assert flight["price"] == {"amount": "8.00", "currency": "GBP"}
+    assert flight["departure"] == "2026-12-09T06:00:00Z"
+    assert flight["arrival"] == "2026-12-09T11:00:00+02:00"
+    assert flight["duration_minutes"] == 180
+    [checked] = result["airlines"]
+    assert checked["routes"] == [
+        {"origin": "SOF", "destination": "STN"},
+        {"origin": "STN", "destination": "SOF"},
+    ]
+    assert not checked["failed"]
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        {"type": "exact", "depart": "2026-12-05"},
+        {"type": "flexible", "depart": {"start": "2026-12-05", "end": "2026-12-06"}},
+        {
+            "type": "flexible",
+            "depart": {"start": "2026-12-01", "end": "2026-12-06"},
+            "stay": {"min_nights": 3, "max_nights": 5},
+            "return": {"start": "2026-12-08", "end": "2026-12-09"},
+        },
+        {
+            "type": "be_there_on",
+            "date": "2026-12-07",
+            "stay": {"min_nights": 2, "max_nights": 5},
+            "depart": {"start": "2026-12-05", "end": "2026-12-06"},
+        },
+    ],
+    ids=["exact one-way", "flexible one-way", "flexible return", "be there on"],
+)
+def test_every_kind_of_dates(client: TestClient, dates: dict[str, Any]) -> None:
+    response = client.post("/searches", json=body(dates))
+
+    assert response.status_code == 200
+    assert len(response.json()["trips"]) == 1
+
+
+def test_no_trips_is_not_an_error(client: TestClient) -> None:
+    response = client.post("/searches", json=body(destination=["MIL"]))
+
+    assert response.status_code == 200
+    assert response.json()["trips"] == []
+
+
+@pytest.mark.parametrize(
+    ("search", "message"),
+    [
+        (body(origin=["XXX"]), "Unknown airport: 'XXX'"),
+        (body(origin=["Sofia"]), "isn't a place"),
+        (body(origin=[]), "origin: "),
+        (body(origin=["LON"]), "are the same"),
+        (body({"type": "exact", "depart": "2026-11-01"}), "is in the past"),
+        (body({"type": "someday"}), "dates: "),
+        (body({**EXACT, "stay": {"min_nights": 1, "max_nights": 2}}), "dates.exact.stay: "),
+        (
+            body({"type": "flexible", "depart": {"start": "2026-12-05", "end": "2036-12-05"}}),
+            "at most 366 days",
+        ),
+        (body(max_results=1000), "max_results: "),
+        (body(max_result=5), "max_result: "),
+    ],
+)
+def test_invalid_searches_are_explained_in_one_sentence(
+    client: TestClient, airline: FakeAirline, search: dict[str, Any], message: str
+) -> None:
+    response = client.post("/searches", json=search)
+
+    assert response.status_code == 422
+    assert message in response.json()["detail"]
+    assert airline.fare_calls == []
+
+
+def test_every_airline_failing_is_an_error(client: TestClient, airline: FakeAirline) -> None:
+    airline.routes_fail = True
+
+    response = client.post("/searches", json=body())
+
+    assert response.status_code == 503
+    assert "Synthetic couldn't be checked" in response.json()["detail"]
+
+
+# --- Refreshing ------------------------------------------------------------------------
+
+
+def test_a_trip_can_be_sent_back_to_refresh_it(client: TestClient, airline: FakeAirline) -> None:
+    [trip] = client.post("/searches", json=body()).json()["trips"]
+    airline.legs = [leg(SOF, STN, "2026-12-05 22:00", "2026-12-05 23:20", "15.00"), BACK]
+
+    response = client.post("/trips/refresh", json=trip)
+
+    assert response.status_code == 200
+    assert response.json()["trip"]["total"]["euros"]["amount"] == "25.00"
+    assert response.json()["warnings"] == []
+    assert airline.refreshes == [False, False, True, True]
+
+
+def test_refresh_errors(client: TestClient, airline: FakeAirline) -> None:
+    [trip] = client.post("/searches", json=body()).json()["trips"]
+    airline.fares_fail_from = [SOF]
+    assert client.post("/trips/refresh", json=trip).status_code == 503
+
+    trip["outbound"]["legs"][0]["origin"] = "XXX"
+    response = client.post("/trips/refresh", json=trip)
+    assert response.status_code == 422
+    assert "XXX" in response.json()["detail"]
+
+
+# --- The rest --------------------------------------------------------------------------
+
+
+def test_places_lists_groups_and_airports(client: TestClient) -> None:
+    places = client.get("/places").json()
+
+    by_code = {place["code"]: place for place in places}
+    assert len(by_code) == len(places)  # BER and OSL are both: only the group is listed
+    assert by_code["MIL"]["name"] == "Milan"
+    assert by_code["MIL"]["airports"] == ["BGY", "LIN", "MXP"]
+    assert by_code["BER"]["type"] == "group"
+    assert by_code["VAR"]["type"] == "airport"
+    assert by_code["VAR"]["country_code"] == "BG"
+
+
+def test_health_and_docs(client: TestClient) -> None:
+    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/openapi.json").status_code == 200

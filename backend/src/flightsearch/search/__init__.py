@@ -14,25 +14,33 @@ from flightsearch.search.orchestrator import (
     AllAirlinesFailedError,
     Orchestrator,
     PastDatesError,
+    RefreshFailedError,
     Route,
     SearchResult,
     UnsupportedSearchError,
 )
+from flightsearch.search.refresh import FlightRef, RefreshedTrip
+from flightsearch.search.totals import TripTotal, trip_total
 
 __all__ = [
     "AirlineReport",
     "AllAirlinesFailedError",
     "Constraints",
     "FetchWindows",
+    "FlightRef",
     "NoPossibleDatesError",
     "Orchestrator",
     "PastDatesError",
+    "RefreshFailedError",
+    "RefreshedTrip",
     "Route",
     "SearchResult",
+    "TripTotal",
     "UnsupportedSearchError",
     "build_journeys",
     "build_trips",
     "compile_constraints",
     "fetch_windows",
     "rank_key",
+    "trip_total",
 ]

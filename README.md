@@ -21,4 +21,23 @@ uv run flightsearch search VAR,SOF LON --depart 2027-01-01:2027-01-31 --stay 3-7
 
 Places are airport codes (`SOF`), groups (`LON`, `MIL`, `BG`) or a distance from an airport (`VAR+150km`), separated by commas. Run `uv run flightsearch search --help` for every option.
 
+## Running the API
+
+From the `backend` folder:
+
+```
+uv run flightsearch serve
+```
+
+Then open http://127.0.0.1:8000/docs to try it in the browser. It only accepts connections from your own computer, because it has no login yet.
+
+| Address | What it does |
+|---|---|
+| `POST /searches` | Runs a search |
+| `POST /trips/refresh` | Gets one trip's current prices; send the trip as a search returned it |
+| `GET /places` | Lists the airports and groups you can search |
+| `GET /health` | Confirms that the API is running |
+
+## Current limits
+
 Only direct flights are searched for now. If Wizz Air stops working, its API version has probably changed: see `backend/.env.example`.

@@ -19,6 +19,14 @@ class Provider(StrEnum):
     SYNTHETIC = "synthetic"
 
 
+AIRLINE_NAMES = {
+    Provider.RYANAIR: "Ryanair",
+    Provider.WIZZAIR: "Wizz Air",
+    Provider.EASYJET: "easyJet",
+    Provider.SYNTHETIC: "Synthetic",
+}
+
+
 class PriceConfidence(StrEnum):
     EXACT = "exact"  # the price shown is the fare for this specific flight
     CHECK = "check"  # the flight's time is known but its price isn't confirmed

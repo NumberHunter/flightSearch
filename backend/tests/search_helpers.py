@@ -1,5 +1,6 @@
 """Shared test helpers for the search package: airports, legs and requests."""
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -14,6 +15,7 @@ from flightsearch.domain import (
     Provider,
     SearchRequest,
 )
+from flightsearch.providers import ProviderUnavailableError
 from flightsearch.reference import InMemoryAirportRepository
 
 AIRPORTS = InMemoryAirportRepository.load_default()
@@ -80,3 +82,59 @@ def request(dates: DateMode, **overrides: Any) -> SearchRequest:
     }
     fields.update(overrides)
     return SearchRequest(**fields)
+
+
+class FakeAirline:
+    """Serves whatever legs it's given, and flies exactly the routes they use."""
+
+    def __init__(
+        self,
+        legs: Sequence[Leg] = (),
+        *,
+        provider: Provider = Provider.RYANAIR,
+        other_flights: Sequence[Leg] = (),
+        lists_every_flight: bool = True,
+        routes_fail: bool = False,
+        fares_fail_from: Sequence[Airport] = (),
+    ) -> None:
+        self.legs = list(legs)
+        self.provider = provider
+        self.other_flights = list(other_flights)
+        self.lists_every_flight = lists_every_flight
+        self.routes_fail = routes_fail
+        self.fares_fail_from = fares_fail_from
+        self.fare_calls: list[tuple[str, str, date, date]] = []
+        self.refreshes: list[bool] = []
+        self.flight_calls: list[tuple[str, str, date]] = []
+
+    async def get_routes(self, origin: Airport) -> list[str]:
+        if self.routes_fail:
+            raise ProviderUnavailableError(self.provider, "routes down")
+        return sorted({leg.destination.iata for leg in self.legs if leg.origin == origin})
+
+    async def get_daily_fares(
+        self,
+        origin: Airport,
+        destination: Airport,
+        date_from: date,
+        date_to: date,
+        currency: str = "EUR",
+        *,
+        refresh: bool = False,
+    ) -> list[Leg]:
+        self.fare_calls.append((origin.iata, destination.iata, date_from, date_to))
+        self.refreshes.append(refresh)
+        if origin in self.fares_fail_from:
+            raise ProviderUnavailableError(self.provider, "fares down")
+        return [
+            leg
+            for leg in self.legs
+            if (leg.origin, leg.destination) == (origin, destination)
+            and date_from <= leg.departure.date() <= date_to
+        ]
+
+    async def get_flights_for_day(
+        self, origin: Airport, destination: Airport, day: date
+    ) -> list[Leg]:
+        self.flight_calls.append((origin.iata, destination.iata, day))
+        return self.other_flights

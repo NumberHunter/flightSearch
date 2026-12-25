@@ -8,11 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
-from decimal import Decimal
 
-from flightsearch.domain import BASE_CURRENCY, ExchangeRates, Leg, PriceConfidence, Trip
-from flightsearch.search import SearchResult
-from flightsearch.search.orchestrator import AIRLINE_NAMES
+from flightsearch.domain import AIRLINE_NAMES, ExchangeRates, Leg, PriceConfidence, Trip
+from flightsearch.search import SearchResult, trip_total
 
 
 def format_result(result: SearchResult, *, now: datetime, links: bool = True) -> str:
@@ -23,7 +21,7 @@ def format_result(result: SearchResult, *, now: datetime, links: bool = True) ->
     if not result.trips:
         lines += [_nothing_found(result), ""]
     lines.append(_checked(result))
-    if any(_is_estimate(trip, result.rates) for trip in result.trips):
+    if any(trip_total(trip, result.rates).is_estimate for trip in result.trips):
         lines.append("\"About\" totals use today's exchange rates; your card's rate will differ.")
     if result.trips:
         lines.append("Prices are base fares for one adult. Bags and seats cost extra.")
@@ -63,33 +61,11 @@ def _format_leg(leg: Leg) -> str:
 
 def format_total(trip: Trip, rates: ExchangeRates | None) -> str:
     """The total in euros, plus anything that can't be converted or isn't known."""
-    euros: Decimal | None = None
-    others: dict[str, Decimal] = {}
-    for leg in trip.legs:
-        if leg.price is None:
-            continue
-        price = leg.price
-        if price.currency != BASE_CURRENCY and rates is not None and rates.covers(price.currency):
-            price = rates.convert(price, BASE_CURRENCY)
-        if price.currency == BASE_CURRENCY:
-            euros = (euros or Decimal(0)) + price.amount
-        else:
-            others[price.currency] = others.get(price.currency, Decimal(0)) + price.amount
-
-    amounts = [f"{euros} {BASE_CURRENCY}"] if euros is not None else []
-    amounts += [f"{amount} {currency}" for currency, amount in sorted(others.items())]
-    if trip.price_confidence is PriceConfidence.CHECK:
+    total = trip_total(trip, rates)
+    amounts = [str(money) for money in (total.euros, *total.unconverted) if money is not None]
+    if total.check_price:
         amounts.append("check price")
-    return ("about " if _is_estimate(trip, rates) else "") + " + ".join(amounts)
-
-
-def _is_estimate(trip: Trip, rates: ExchangeRates | None) -> bool:
-    return rates is not None and any(
-        leg.price is not None
-        and leg.price.currency != BASE_CURRENCY
-        and rates.covers(leg.price.currency)
-        for leg in trip.legs
-    )
+    return ("about " if total.is_estimate else "") + " + ".join(amounts)
 
 
 def format_age(age: timedelta) -> str:

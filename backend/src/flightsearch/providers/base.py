@@ -82,6 +82,26 @@ class FlightPriceProvider(Protocol):
         ...
 
 
+class RefreshableProvider(FlightPriceProvider, Protocol):
+    """A provider that may answer from saved prices, and can be told not to.
+
+    This is what the orchestrator uses; `CachedProvider` implements it.
+    """
+
+    async def get_daily_fares(
+        self,
+        origin: Airport,
+        destination: Airport,
+        date_from: date,
+        date_to: date,
+        currency: str = BASE_CURRENCY,
+        *,
+        refresh: bool = False,
+    ) -> list[Leg]:
+        """As in `FlightPriceProvider`; `refresh` asks the airline again."""
+        ...
+
+
 # --- What the cache needs from a provider ----------------------------------------------
 
 

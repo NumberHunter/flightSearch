@@ -2,7 +2,7 @@
 
 from flightsearch.domain.airport import Airport, AirportGroup, great_circle_km, normalize_iata
 from flightsearch.domain.journey import Journey
-from flightsearch.domain.leg import Leg, PriceConfidence, Provider
+from flightsearch.domain.leg import AIRLINE_NAMES, Leg, PriceConfidence, Provider
 from flightsearch.domain.money import (
     BASE_CURRENCY,
     CurrencyMismatchError,
@@ -30,6 +30,7 @@ from flightsearch.domain.search_request import (
 from flightsearch.domain.trip import Trip, nights_between
 
 __all__ = [
+    "AIRLINE_NAMES",
     "BASE_CURRENCY",
     "DEFAULT_MAX_LAYOVER",
     "DEFAULT_MIN_CONNECTION",

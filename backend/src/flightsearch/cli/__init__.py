@@ -1,15 +1,16 @@
-"""The command line: `flightsearch search VAR,SOF LON --depart 2027-01-01:2027-01-31`."""
+"""The command line: `flightsearch search` runs a search, `flightsearch serve` the API."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 
-from flightsearch.bootstrap import load_resolver, open_orchestrator
+from flightsearch.bootstrap import load_reference_data, open_orchestrator
 from flightsearch.cli.arguments import build_dates
 from flightsearch.cli.output import format_result
 from flightsearch.domain import SearchRequest
@@ -58,9 +59,9 @@ def search(
 ) -> None:
     """Search direct flights, cheapest first. Without --return or --stay it's one-way."""
     _set_up_logging(verbose)
+    settings = _load_settings()
     try:
-        settings = Settings()
-        resolver = load_resolver()
+        resolver = load_reference_data().resolver
         request = SearchRequest(
             origin=resolver.parse(origin),
             destination=resolver.parse(destination),
@@ -71,15 +72,36 @@ def search(
         result = asyncio.run(_run(request, settings))
     except AllAirlinesFailedError as exc:
         raise _failure(str(exc), code=1) from exc
-    except ValidationError as exc:
-        details = "; ".join(f"{error['loc'][0]}: {error['msg']}" for error in exc.errors())
-        raise _failure(f"Invalid setting: {details}", code=2) from exc
     except (ValueError, UnknownAirportError, UnknownGroupError) as exc:
         raise _failure(str(exc), code=2) from exc
 
     for warning in result.warnings:
         typer.echo(f"Warning: {warning}", err=True)
     typer.echo(format_result(result, now=utc_now(), links=links))
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Which port to listen on.")] = 8000,
+) -> None:
+    """Start the API on this computer only. Try it at http://127.0.0.1:8000/docs."""
+    settings = _load_settings()
+    _set_up_logging(verbose=True)
+    # Imported here so searches don't wait for the web framework to load.
+    import uvicorn
+
+    from flightsearch.api import create_app
+
+    # 127.0.0.1 only: there's no login yet (owner, 2026-12-25).
+    uvicorn.run(create_app(partial(open_orchestrator, settings)), host="127.0.0.1", port=port)
+
+
+def _load_settings() -> Settings:
+    try:
+        return Settings()
+    except ValidationError as exc:
+        details = "; ".join(f"{error['loc'][0]}: {error['msg']}" for error in exc.errors())
+        raise _failure(f"Invalid setting: {details}", code=2) from exc
 
 
 async def _run(request: SearchRequest, settings: Settings) -> SearchResult:

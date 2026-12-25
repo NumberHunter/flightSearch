@@ -5,8 +5,8 @@
 3. Fetch fares for those routes, every airline at once.
 4. Give the flights and exchange rates to the itinerary builder.
 
-It only knows the `FlightPriceProvider` interface, so it can't tell whether the cache is
-in use. Everything runs in this process and the result comes back when every lookup has
+It only knows the `RefreshableProvider` interface, not whether or how prices are saved.
+Everything runs in this process and the result comes back when every lookup has
 finished. There is no overall time limit; each airline's time is logged and reported, to
 show whether one is needed.
 """
@@ -21,30 +21,26 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from flightsearch.domain import (
+    AIRLINE_NAMES,
     BASE_CURRENCY,
     Airport,
     BeThereOn,
     DateWindow,
     ExchangeRates,
+    Journey,
     Leg,
     Provider,
     SearchRequest,
     Trip,
 )
-from flightsearch.providers.base import FlightPriceProvider, ProviderError
+from flightsearch.providers.base import ProviderError, RefreshableProvider
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import ExchangeRateError, LocationResolver
 from flightsearch.search.builder import build_trips
 from flightsearch.search.constraints import FetchWindows, fetch_windows
+from flightsearch.search.refresh import FlightRef, RefreshedTrip, refresh_flight
 
 logger = logging.getLogger(__name__)
-
-AIRLINE_NAMES = {
-    Provider.RYANAIR: "Ryanair",
-    Provider.WIZZAIR: "Wizz Air",
-    Provider.EASYJET: "easyJet",
-    Provider.SYNTHETIC: "Synthetic",
-}
 
 
 # --- What a search returns -------------------------------------------------------------
@@ -109,6 +105,10 @@ class AllAirlinesFailedError(Exception):
         super().__init__("No airline could be checked. " + " ".join(self.warnings))
 
 
+class RefreshFailedError(Exception):
+    """An airline couldn't be asked for its current price."""
+
+
 # --- Running a search ------------------------------------------------------------------
 
 
@@ -127,7 +127,7 @@ class _Plan:
 class _AirlineRun:
     """One airline's progress through a search."""
 
-    provider: FlightPriceProvider
+    provider: RefreshableProvider
     routes: list[Route] = field(default_factory=list)
     legs: list[Leg] = field(default_factory=list)
     lookups: int = 0
@@ -191,7 +191,7 @@ class Orchestrator:
 
     def __init__(
         self,
-        providers: Sequence[FlightPriceProvider],
+        providers: Sequence[RefreshableProvider],
         resolver: LocationResolver,
         load_rates: Callable[[], Awaitable[ExchangeRates]],
         *,
@@ -246,6 +246,49 @@ class Orchestrator:
             len(trips),
         )
         return SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds)
+
+    async def refresh(
+        self,
+        outbound: Sequence[FlightRef],
+        inbound: Sequence[FlightRef] | None = None,
+        *,
+        currency: str = BASE_CURRENCY,
+    ) -> RefreshedTrip:
+        """One trip's current prices, asked from the airlines again.
+
+        Raises PastDatesError if a flight has left, ValueError if the flights don't make
+        a trip, and RefreshFailedError if an airline couldn't be asked.
+        """
+        now = self._clock()
+        flights = [*outbound, *(inbound or ())]
+        if any(flight.departure <= now for flight in flights):
+            raise PastDatesError("This trip has a flight that has already left")
+        try:
+            refreshed = await asyncio.gather(
+                *(
+                    refresh_flight(self._provider_for(flight), flight, currency, now)
+                    for flight in flights
+                )
+            )
+        except ProviderError as exc:
+            raise RefreshFailedError(
+                f"{AIRLINE_NAMES[exc.provider]} couldn't be checked ({exc})."
+            ) from exc
+        legs = [leg for leg, _ in refreshed]
+        split = len(outbound)
+        return RefreshedTrip(
+            trip=Trip(
+                Journey(tuple(legs[:split])), Journey(tuple(legs[split:])) if inbound else None
+            ),
+            warnings=tuple(warning for _, warning in refreshed if warning is not None),
+            rates=await self._rates(),
+        )
+
+    def _provider_for(self, flight: FlightRef) -> RefreshableProvider:
+        for provider in self._providers:
+            if provider.provider is flight.provider:
+                return provider
+        raise ValueError(f"{AIRLINE_NAMES[flight.provider]} isn't one of the airlines in use")
 
     def _plan(self, request: SearchRequest) -> _Plan:
         if request.max_stops > 0:

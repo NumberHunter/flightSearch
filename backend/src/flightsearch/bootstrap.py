@@ -1,20 +1,23 @@
 """Puts the real parts together: airlines, cache, exchange rates and the orchestrator.
 
-The one place that decides what a running app uses. The command line uses it now, and
-the API will too; tests build an `Orchestrator` with fakes instead.
+The one place that decides what a running app uses, for the command line and the API.
+Tests build an `Orchestrator` with fakes instead.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import partial
+from dataclasses import dataclass
+from functools import cache, partial
 
 from flightsearch.cache import CachedProvider, RedisCache, cached_exchange_rates
 from flightsearch.providers.easyjet import EasyJetProvider
 from flightsearch.providers.ryanair import RyanairProvider
 from flightsearch.providers.wizzair import WizzAirProvider
 from flightsearch.reference import (
+    AirportGroupRepository,
+    AirportRepository,
     InMemoryAirportGroupRepository,
     InMemoryAirportRepository,
     LocationResolver,
@@ -23,16 +26,26 @@ from flightsearch.search import Orchestrator
 from flightsearch.settings import Settings
 
 
-def load_resolver() -> LocationResolver:
+@dataclass(frozen=True, slots=True)
+class ReferenceData:
+    airports: AirportRepository
+    groups: AirportGroupRepository
+    resolver: LocationResolver
+
+
+@cache
+def load_reference_data() -> ReferenceData:
+    """The airports and groups shipped with the app, read once."""
     airports = InMemoryAirportRepository.load_default()
-    return LocationResolver(airports, InMemoryAirportGroupRepository.load_default(airports))
+    groups = InMemoryAirportGroupRepository.load_default(airports)
+    return ReferenceData(airports, groups, LocationResolver(airports, groups))
 
 
 @asynccontextmanager
 async def open_orchestrator(settings: Settings) -> AsyncIterator[Orchestrator]:
     """An orchestrator over every airline, through the cache. Closes it all on exit."""
-    airports = InMemoryAirportRepository.load_default()
-    cache = RedisCache.from_url(settings.redis_url)
+    reference = load_reference_data()
+    redis = RedisCache.from_url(settings.redis_url)
     try:
         async with (
             RyanairProvider() as ryanair,
@@ -40,9 +53,9 @@ async def open_orchestrator(settings: Settings) -> AsyncIterator[Orchestrator]:
             EasyJetProvider() as easyjet,
         ):
             providers = [
-                CachedProvider(provider, cache, airports)
+                CachedProvider(provider, redis, reference.airports)
                 for provider in (ryanair, wizzair, easyjet)
             ]
-            yield Orchestrator(providers, load_resolver(), partial(cached_exchange_rates, cache))
+            yield Orchestrator(providers, reference.resolver, partial(cached_exchange_rates, redis))
     finally:
-        await cache.aclose()
+        await redis.aclose()
