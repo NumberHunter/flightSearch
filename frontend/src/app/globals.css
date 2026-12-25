@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f7f7f5, #141414);
+  --card: light-dark(#ffffff, #1f1f1f);
+  --ink: light-dark(#191919, #ededed);
+  --muted: light-dark(#5f5f5b, #a3a3a0);
+  --line: light-dark(#dcdcd8, #3a3a3a);
+  --hover: light-dark(#f0f0ed, #2b2b2b);
+  --accent: light-dark(#185fa5, #85b7eb);
+  --accent-soft: light-dark(#e6f1fb, #0c2f52);
+  --note: light-dark(#6f4408, #fac775);
+  --note-soft: light-dark(#faeeda, #3d2803);
+  --bad: light-dark(#a32d2d, #f09595);
+  --bad-soft: light-dark(#fcebeb, #451616);
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-hover: var(--hover);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-note: var(--note);
+  --color-note-soft: var(--note-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+}
+
+@layer components {
+  .field {
+    @apply h-10 w-full rounded-lg border border-line bg-card px-3 text-sm;
+  }
+  .button {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-hover;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

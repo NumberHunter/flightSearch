@@ -1,0 +1,60 @@
+"use client";
+
+import type { SearchResult } from "@/lib/api";
+import { explainNoTrips } from "@/lib/format";
+import { TripCard } from "./trip-card";
+
+interface Props {
+  result: SearchResult | undefined;
+  error: Error | null;
+  searching: boolean;
+}
+
+export function Results({ result, error, searching }: Props) {
+  return (
+    <section aria-label="Results" className="mt-6">
+      <p aria-live="polite" className="mb-3 text-sm text-muted empty:hidden">
+        {searching && "Checking Ryanair, Wizz Air and easyJet…"}
+      </p>
+      {error && !searching && (
+        <p role="alert" className="rounded-lg bg-bad-soft px-4 py-3 text-sm text-bad">
+          {error.message}
+        </p>
+      )}
+      {result && !searching && !error && <Found result={result} />}
+    </section>
+  );
+}
+
+function Found({ result }: { result: SearchResult }) {
+  const count = result.trips.length;
+  const checked = result.airlines.filter((airline) => !airline.failed).map((a) => a.name);
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-medium">
+          {count === 0 ? "No trips found" : `${count} cheapest ${count === 1 ? "trip" : "trips"}`}
+        </h2>
+        <span className="text-sm text-muted">Checked {checked.join(", ")}</span>
+      </div>
+      {result.warnings.map((warning) => (
+        <p key={warning} className="mb-3 rounded-lg bg-note-soft px-4 py-3 text-sm break-words text-note">
+          {warning}
+        </p>
+      ))}
+      {count === 0 && <p className="text-sm">{explainNoTrips(result)}</p>}
+      <ol className="grid gap-3">
+        {result.trips.map((trip, index) => (
+          <TripCard key={index} trip={trip} />
+        ))}
+      </ol>
+      {count > 0 && (
+        <p className="mt-4 text-sm text-muted">
+          Prices are base fares for one adult. Bags and seats cost extra. Times are local.
+          {result.trips.some((trip) => trip.total.is_estimate) &&
+            " “About” totals use today's exchange rates; your card's rate will differ."}
+        </p>
+      )}
+    </>
+  );
+}

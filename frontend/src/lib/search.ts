@@ -1,0 +1,140 @@
+/** The search form's values, kept in the page's address, and the API request they make. */
+
+import type { SearchRequest } from "./api";
+
+export const TABS = ["exact", "flexible", "be_there_on"] as const;
+export type Tab = (typeof TABS)[number];
+
+/** Tabs share fields, so switching between them keeps what was typed. */
+export interface SearchForm {
+  tab: Tab;
+  from: string[];
+  to: string[];
+  depart: string; // the day, or the first day of a range
+  until: string; // the last day of a range
+  returnOn: string;
+  beThere: string;
+  minNights: string;
+  maxNights: string;
+  oneWay: boolean; // flexible dates only
+  sameAirports: boolean;
+}
+
+export type FormErrors = Partial<Record<keyof SearchForm, string>>;
+
+export const EMPTY_FORM: SearchForm = {
+  tab: "flexible",
+  from: [],
+  to: [],
+  depart: "",
+  until: "",
+  returnOn: "",
+  beThere: "",
+  minNights: "3",
+  maxNights: "7",
+  oneWay: false,
+  sameAirports: false,
+};
+
+/** Only what the chosen tab uses, so the address stays short. */
+export function toParams(form: SearchForm): URLSearchParams {
+  const params = new URLSearchParams({
+    type: form.tab,
+    from: form.from.join(","),
+    to: form.to.join(","),
+  });
+  if (form.tab === "be_there_on") {
+    params.set("date", form.beThere);
+  } else {
+    params.set("depart", form.depart);
+  }
+  if (form.tab === "exact" && form.returnOn) params.set("return", form.returnOn);
+  if (form.tab === "flexible") params.set("until", form.until);
+  if (usesNights(form)) {
+    params.set("min", form.minNights);
+    params.set("max", form.maxNights);
+  }
+  if (form.sameAirports) params.set("same", "1");
+  return params;
+}
+
+/** The form for an address, or null if the address has no search in it. */
+export function fromParams(params: URLSearchParams): SearchForm | null {
+  const tab = TABS.find((name) => name === params.get("type"));
+  if (tab === undefined) return null;
+  const text = (name: string) => params.get(name) ?? "";
+  const list = (name: string) => text(name).split(",").filter(Boolean);
+  return {
+    tab,
+    from: list("from"),
+    to: list("to"),
+    depart: text("depart"),
+    until: text("until"),
+    returnOn: text("return"),
+    beThere: text("date"),
+    minNights: params.get("min") ?? EMPTY_FORM.minNights,
+    maxNights: params.get("max") ?? EMPTY_FORM.maxNights,
+    oneWay: tab === "flexible" && !params.has("min"),
+    sameAirports: params.get("same") === "1",
+  };
+}
+
+/** What's missing or impossible. The API checks everything else, such as past dates. */
+export function findErrors(form: SearchForm): FormErrors {
+  const errors: FormErrors = {};
+  if (form.from.length === 0) errors.from = "Add at least one place";
+  if (form.to.length === 0) errors.to = "Add at least one place";
+  if (form.tab === "be_there_on") {
+    if (!form.beThere) errors.beThere = "Choose a day";
+  } else if (!form.depart) {
+    errors.depart = "Choose a day";
+  }
+  // ISO dates sort as text.
+  if (form.tab === "exact" && form.returnOn && form.returnOn < form.depart) {
+    errors.returnOn = "This is before you leave";
+  }
+  if (form.tab === "flexible") {
+    if (!form.until) errors.until = "Choose a day";
+    else if (form.until < form.depart) errors.until = "This is before the first day";
+  }
+  if (usesNights(form)) {
+    if (!isNights(form.minNights)) errors.minNights = "Enter a number of nights";
+    if (!isNights(form.maxNights)) errors.maxNights = "Enter a number of nights";
+    else if (Number(form.maxNights) < Number(form.minNights)) {
+      errors.maxNights = "This is less than the minimum";
+    } else if (form.tab === "be_there_on" && Number(form.maxNights) < 2) {
+      errors.maxNights = "A full day there needs at least 2 nights";
+    }
+  }
+  return errors;
+}
+
+export function toRequest(form: SearchForm): SearchRequest {
+  return {
+    origin: form.from,
+    destination: form.to,
+    dates: toDates(form),
+    same_airports: form.sameAirports,
+  };
+}
+
+function toDates(form: SearchForm): SearchRequest["dates"] {
+  const stay = { min_nights: Number(form.minNights), max_nights: Number(form.maxNights) };
+  switch (form.tab) {
+    case "exact":
+      return { type: "exact", depart: form.depart, return: form.returnOn || null };
+    case "flexible":
+      return {
+        type: "flexible",
+        depart: { start: form.depart, end: form.until },
+        stay: form.oneWay ? null : stay,
+      };
+    case "be_there_on":
+      return { type: "be_there_on", date: form.beThere, stay };
+  }
+}
+
+const usesNights = (form: SearchForm) =>
+  form.tab === "be_there_on" || (form.tab === "flexible" && !form.oneWay);
+
+const isNights = (text: string) => /^\d{1,3}$/.test(text);

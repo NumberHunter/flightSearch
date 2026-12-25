@@ -1,6 +1,23 @@
 # flightSearch
 Flight search web app, similar to Skyscanner, focused on finding cheapest two-way trips to a destination, where they'd like to be there on a particular date, or for a certain number of days in a given time period where they are flexible on the exact departure and arrival dates
 
+## Using the search page
+
+You need [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/). In the `backend` folder, start the API:
+
+```
+uv run flightsearch serve
+```
+
+In a second terminal, in the `frontend` folder, start the page:
+
+```
+npm install
+npm run dev
+```
+
+Then open http://127.0.0.1:3000. Each search has its own address, so you can bookmark or reload it. `npm install` is only needed the first time.
+
 ## Searching from the command line
 
 You need [uv](https://docs.astral.sh/uv/). Docker is optional: it runs the price cache, which makes repeated searches faster.

@@ -1,0 +1,45 @@
+/** Calls to the Python API, through this site's /api path. */
+
+import type { components } from "./api-types";
+
+type Schemas = components["schemas"];
+export type Leg = Schemas["LegOut"];
+export type Money = Schemas["MoneyOut"];
+export type Place = Schemas["PlaceOut"];
+export type RefreshResult = Schemas["RefreshOut"];
+export type SearchRequest = Omit<Schemas["SearchIn"], "max_results">;
+export type SearchResult = Schemas["SearchOut"];
+export type Total = Schemas["TotalOut"];
+export type Trip = Schemas["TripOut"];
+
+const UNREACHABLE = "The search service isn't answering. Start it with: flightsearch serve";
+
+export const fetchPlaces = (signal?: AbortSignal) => call<Place[]>("/places", { signal });
+
+export const searchTrips = (request: SearchRequest, signal?: AbortSignal) =>
+  call<SearchResult>("/searches", { ...jsonPost(request), signal });
+
+export const refreshTrip = (trip: Trip) => call<RefreshResult>("/trips/refresh", jsonPost(trip));
+
+const jsonPost = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+async function call<T>(path: string, init: RequestInit): Promise<T> {
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetch(`/api${path}`, init);
+    body = await response.json();
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    // Next.js answers with plain text when it can't reach the API.
+    throw new Error(UNREACHABLE, { cause: error });
+  }
+  if (response.ok) return body as T;
+  // Every API error has one sentence to show.
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  throw new Error(typeof detail === "string" ? detail : UNREACHABLE);
+}
