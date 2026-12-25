@@ -6,7 +6,6 @@ from search_helpers import BGY, MXP, SOF, STN, VAR, daily, leg, request
 
 from flightsearch.domain import (
     BeThereOn,
-    CurrencyMismatchError,
     DateWindow,
     ExactDates,
     ExchangeRates,
@@ -315,10 +314,35 @@ def test_prices_in_other_currencies_are_compared_in_euros() -> None:
     ]
 
 
-def test_ranking_other_currencies_needs_rates() -> None:
+@pytest.mark.parametrize("rates", [RATES, None])
+def test_prices_without_a_rate_rank_between_priced_and_check_price(
+    rates: ExchangeRates | None,
+) -> None:
     legs = [
-        leg(SOF, BGY, "2026-12-10 08:00", "2026-12-10 09:05", "60.00", currency="RON"),
-        leg(SOF, BGY, "2026-12-10 11:30", "2026-12-10 12:35", "15.00"),
+        leg(SOF, BGY, "2026-12-10 06:00", "2026-12-10 07:05", None),
+        leg(SOF, BGY, "2026-12-10 08:00", "2026-12-10 09:05", "900.00", currency="RSD"),
+        leg(SOF, BGY, "2026-12-10 09:00", "2026-12-10 10:05", "600.00", currency="RSD"),
+        leg(SOF, BGY, "2026-12-10 11:30", "2026-12-10 12:35", "99.00"),
     ]
-    with pytest.raises(CurrencyMismatchError, match="exchange rates"):
-        build_trips(legs, origins=SOFIA, destinations=MILAN, request=request(ExactDates(d(10))))
+    trips = build_trips(
+        legs, origins=SOFIA, destinations=MILAN, request=request(ExactDates(d(10))), rates=rates
+    )
+    # EUR, then the two RSD fares cheapest first, then the unknown price.
+    assert [trip.outbound.departure.hour for trip in trips] == [11, 9, 8, 6]
+
+
+def test_a_return_without_a_rate_keeps_the_trip() -> None:
+    legs = [
+        leg(SOF, BGY, "2026-12-10 11:30", "2026-12-10 12:35", "15.00"),
+        leg(BGY, SOF, "2026-12-13 08:00", "2026-12-13 11:05", "10.00", currency="RSD"),
+        leg(BGY, SOF, "2026-12-13 13:00", "2026-12-13 16:05", "200.00"),
+    ]
+    trips = build_trips(
+        legs,
+        origins=SOFIA,
+        destinations=MILAN,
+        request=request(ExactDates(d(10), d(13))),
+        rates=RATES,
+    )
+    returns = [trip.inbound.departure.hour for trip in trips if trip.inbound is not None]
+    assert returns == [13, 8]

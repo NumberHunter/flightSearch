@@ -16,6 +16,7 @@ HTTP 403 (a block from Ryanair's CDN) are handled by `ProviderHttpClient` in
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 from collections.abc import Callable
 from datetime import date, datetime
@@ -25,7 +26,7 @@ from typing import Self
 import httpx
 
 from flightsearch.domain import BASE_CURRENCY, Airport, Leg, Provider
-from flightsearch.providers.base import Fetched, LookupKind
+from flightsearch.providers.base import Fetched, LookupKind, ProviderResponseError
 from flightsearch.providers.http import (
     MAX_RETRY_AFTER_WAIT,
     ProviderHttpClient,
@@ -47,6 +48,7 @@ SCHEDULE_URL = (
     BASE_URL + "/api/timtbl/3/schedules/{origin}/{destination}/years/{year}/months/{month}"
 )
 ROUTES_URL = BASE_URL + "/api/views/locate/searchWidget/routes/en/airport/{origin}"
+HOME_AIRPORT = "DUB"  # always has routes, so a 404 for it means the endpoint has moved
 
 # At most one request every 0.1 s: the owner's choice for personal use (2026-11-17),
 # after a burst of 10 requests at this spacing went through without throttling.
@@ -115,6 +117,8 @@ class RyanairProvider:
             blocked_hint="probably blocked by Ryanair's CDN",
         )
         self._client = self._http.client
+        self._routes_endpoint_works = False
+        self._routes_check = asyncio.Lock()
         self._clock = clock
 
     async def aclose(self) -> None:
@@ -168,9 +172,35 @@ class RyanairProvider:
         return [leg for leg in legs if leg.departure.date() == day]
 
     async def get_routes(self, origin: Airport) -> list[str]:
-        """IATA codes of every airport Ryanair flies to directly from `origin`, sorted."""
-        payload = await self._http.get_json(ROUTES_URL.format(origin=origin.iata))
-        return parse_routes(payload)
+        """IATA codes of every airport Ryanair flies to directly from `origin`, sorted.
+
+        Empty for an airport Ryanair doesn't serve. Ryanair answers those with the same
+        HTTP 404 as an address that doesn't exist, so before the first one is believed,
+        `_check_routes_endpoint` makes sure the endpoint hasn't moved.
+        """
+        url = ROUTES_URL.format(origin=origin.iata)
+        response = await self._http.send("GET", url)
+        if response.status_code == 404:
+            await self._check_routes_endpoint()
+            return []
+        routes = parse_routes(self._http.decode_json(response, url))
+        self._routes_endpoint_works = True
+        return routes
+
+    async def _check_routes_endpoint(self) -> None:
+        """Raise if the route list is gone. At most one extra request per provider."""
+        async with self._routes_check:
+            if self._routes_endpoint_works:
+                return
+            url = ROUTES_URL.format(origin=HOME_AIRPORT)
+            response = await self._http.send("GET", url)
+            if response.status_code == 404:
+                raise ProviderResponseError(
+                    self.provider,
+                    f"{url} returned HTTP 404: the route list has probably moved",
+                )
+            self._http.decode_json(response, url)
+            self._routes_endpoint_works = True
 
     async def get_route_network(self) -> dict[str, list[str]] | None:
         """None: Ryanair's route list comes one origin at a time."""

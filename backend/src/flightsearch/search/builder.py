@@ -19,11 +19,9 @@ from decimal import Decimal
 from flightsearch.domain import (
     BASE_CURRENCY,
     Airport,
-    CurrencyMismatchError,
     ExchangeRates,
     Journey,
     Leg,
-    Money,
     PriceConfidence,
     SearchRequest,
     Trip,
@@ -31,10 +29,11 @@ from flightsearch.domain import (
 from flightsearch.search.constraints import Constraints, compile_constraints
 from flightsearch.search.journeys import build_journeys
 
-# Fully priced trips rank before "check price" trips, whatever their prices.
-_PRICED, _CHECK = 0, 1
+# Trips rank by group first, whatever their prices: fully priced, then fully priced but with
+# a currency that can't be converted, then "check price".
+_PRICED, _NOT_COMPARABLE, _CHECK = 0, 1, 2
 
-RankKey = tuple[int, Decimal, datetime, datetime]
+RankKey = tuple[int, Decimal, tuple[tuple[str, Decimal], ...], datetime, datetime]
 
 
 def build_trips(
@@ -49,10 +48,12 @@ def build_trips(
 
     `origins` and `destinations` are the request's resolved location sets; they must
     not overlap, since each leg's direction is decided by which set it starts in.
-    `rates` are only needed when prices are in more than one currency.
+    `rates` compare prices in different currencies.
 
-    Ranking: every fully priced trip first, cheapest first; then the "check price"
-    trips, by the sum of the prices that are known. Ties go to the earlier departure.
+    Ranking: every fully priced trip first, cheapest first; then trips priced in a
+    currency `rates` can't convert (any but EUR if there are no rates); then the "check
+    price" trips, by the sum of the prices that are known. Ties go to the earlier
+    departure.
     """
     if not origins or not destinations:
         raise ValueError("Origins and destinations must each have at least one airport")
@@ -96,27 +97,36 @@ def _pair(
 
 
 def rank_key(trip: Trip, rates: ExchangeRates | None = None) -> RankKey:
-    """Sort key: priced before check-price, then price in euros, then departure times."""
-    if trip.price_confidence is PriceConfidence.EXACT:
-        group = _PRICED
-        total = trip.total_price(rates)
-        amount = Decimal(0) if total is None else _in_euros(total, rates)
-    else:
+    """Sort key: the trip's group (see `build_trips`), price in euros, departure times.
+
+    A price that can't be converted to euros isn't counted in the euro amount. It comes
+    next in the key, by currency, so two trips in the same currency still rank cheapest
+    first.
+    """
+    euros = Decimal(0)
+    unconverted: dict[str, Decimal] = {}
+    for leg in trip.legs:
+        if leg.price is None:
+            continue
+        price = leg.price
+        if price.currency == BASE_CURRENCY:
+            euros += price.amount
+        elif rates is not None and rates.covers(price.currency):
+            euros += rates.convert(price, BASE_CURRENCY).amount
+        else:
+            unconverted[price.currency] = unconverted.get(price.currency, Decimal(0)) + price.amount
+
+    if trip.price_confidence is PriceConfidence.CHECK:
         group = _CHECK
-        amount = sum(
-            (_in_euros(leg.price, rates) for leg in trip.legs if leg.price is not None),
-            Decimal(0),
-        )
+    elif unconverted:
+        group = _NOT_COMPARABLE
+    else:
+        group = _PRICED
     returning = trip.inbound.departure if trip.inbound is not None else trip.outbound.departure
-    return group, amount, trip.outbound.departure, returning
-
-
-def _in_euros(price: Money, rates: ExchangeRates | None) -> Decimal:
-    """Trips are compared in one currency, even when each is priced in another."""
-    if price.currency == BASE_CURRENCY:
-        return price.amount
-    if rates is None:
-        raise CurrencyMismatchError(
-            f"Ranking a {price.currency} price needs exchange rates to {BASE_CURRENCY}"
-        )
-    return rates.convert(price, BASE_CURRENCY).amount
+    return (
+        group,
+        euros,
+        tuple(sorted(unconverted.items())),
+        trip.outbound.departure,
+        returning,
+    )

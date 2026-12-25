@@ -77,6 +77,9 @@ error page from Ryanair's CDN) on 2026-11-16. Use the routes widget instead.
 
 ## Routes widget observations
 
+- An airport Ryanair doesn't serve (LHR, LCY, SEN on 2026-12-25) returns **HTTP 404**, with
+  the same XML body as an address that doesn't exist. The adapter returns no routes, after
+  checking once that the endpoint still works for DUB.
 - A JSON list, one entry per destination: 46 from SOF, 3 from VAR (FMM, KRK, KTW).
 - Each entry has `arrivalAirport` (full airport details: `code`, `coordinates`,
   `timeZone`, `city`, `country`, …), `operator` (`"FR"`), `seasonal`, `recent`

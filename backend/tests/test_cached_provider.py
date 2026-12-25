@@ -426,3 +426,13 @@ async def test_refreshing_routes_fetches_again(redis: FakeAsyncRedis) -> None:
     await cached.get_routes(SOF, refresh=True)
 
     assert airline.network_calls == 2
+
+
+async def test_concurrent_route_lookups_share_one_network_fetch(redis: FakeAsyncRedis) -> None:
+    airline = FakeAirline(network={"SOF": ["STN"], "STN": ["SOF"]})
+    cached = CachedProvider(airline, RedisCache(redis), AIRPORTS, clock=Clock())
+
+    routes = tuple(await asyncio.gather(cached.get_routes(SOF), cached.get_routes(STN)))
+
+    assert routes == (["STN"], ["SOF"])
+    assert airline.network_calls == 1

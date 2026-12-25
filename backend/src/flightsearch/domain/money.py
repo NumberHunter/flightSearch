@@ -98,6 +98,10 @@ class ExchangeRates:
         # Copy into a read-only view so the frozen snapshot can't change behind our back.
         object.__setattr__(self, "per_euro", MappingProxyType(dict(self.per_euro)))
 
+    def covers(self, currency: str) -> bool:
+        """Whether amounts in this currency can be converted."""
+        return currency == BASE_CURRENCY or currency in self.per_euro
+
     def rate(self, currency: str) -> Decimal:
         if currency == BASE_CURRENCY:
             return Decimal(1)

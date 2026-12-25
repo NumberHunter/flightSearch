@@ -240,6 +240,12 @@ class CachedProvider:
     # --- Routes ------------------------------------------------------------------------
 
     async def _network(self, refresh: bool) -> dict[str, list[str]] | None:
+        """The whole network, or None if the airline doesn't list it. Concurrent lookups
+        share one fetch: a search asks for several airports' routes at once."""
+        async with self._single_flight(network_key(self.provider)):
+            return await self._load_network(refresh)
+
+    async def _load_network(self, refresh: bool) -> dict[str, list[str]] | None:
         key = network_key(self.provider)
         if not refresh:  # also on the first lookup, while _has_network is still unknown
             raw = (await self._get([key]))[0]

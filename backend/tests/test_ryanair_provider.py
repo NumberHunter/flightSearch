@@ -224,6 +224,39 @@ async def test_routes_are_retried_like_every_other_request(
     assert route.call_count == 2
 
 
+async def test_an_airport_ryanair_doesnt_serve_has_no_routes(
+    ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(ROUTES_URL).respond(404)
+    home = respx_mock.get(ROUTES_URL.replace("SOF", "DUB")).respond(json=fixture("routes_VAR.json"))
+
+    assert await ryanair.get_routes(SOF) == []
+    assert await ryanair.get_routes(SOF) == []
+    assert home.call_count == 1  # the endpoint is only checked once
+
+
+async def test_no_extra_check_once_a_route_list_has_loaded(
+    ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(ROUTES_URL).mock(
+        side_effect=responses(
+            httpx.Response(200, json=fixture("routes_SOF.json")), httpx.Response(404)
+        )
+    )
+
+    assert len(await ryanair.get_routes(SOF)) == 46
+    assert await ryanair.get_routes(SOF) == []
+
+
+async def test_a_moved_route_list_raises(
+    ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(url__startswith=ROUTES_URL.removesuffix("SOF")).respond(404)
+
+    with pytest.raises(ProviderResponseError, match="probably moved"):
+        await ryanair.get_routes(SOF)
+
+
 # --- Client ownership ------------------------------------------------------------------
 
 
