@@ -1,7 +1,7 @@
 [project]
 name = "flightsearch"
 version = "0.1.0"
-description = "Add your description here"
+description = "Finds the cheapest low-cost trips within flexible dates"
 readme = "README.md"
 
 requires-python = ">=3.13"
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-flightsearch = "flightsearch:main"
+flightsearch = "flightsearch.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

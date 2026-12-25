@@ -217,7 +217,7 @@ def test_defaults() -> None:
     assert search.max_layover == DEFAULT_MAX_LAYOVER == timedelta(hours=24)
     assert search.allow_different_return_airport
     assert search.currency == "EUR"
-    assert search.max_results == 20
+    assert search.max_results == 30
     assert search.is_round_trip
 
 

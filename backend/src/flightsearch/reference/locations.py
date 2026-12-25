@@ -2,11 +2,13 @@
 
 `SearchRequest` stores what the user asked for ("any Milan airport", "within 150 km
 of Varna"), so a saved search picks up changes to groups and airports. This resolver
-looks the specs up in the reference data just before a search runs.
+looks the specs up in the reference data just before a search runs. It also reads the
+short text form the command line and the search page use, e.g. "VAR,SOF" or "VAR+150km".
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -39,6 +41,10 @@ class ResolvedLocations:
     destinations: frozenset[Airport]
 
 
+# An airport code and a distance: VAR+150km. The "km" is optional.
+_RADIUS = re.compile(r"([A-Za-z]{3})\+(\d+(?:\.\d+)?)(?:km)?", re.IGNORECASE)
+
+
 class LocationResolver:
     def __init__(self, airports: AirportRepository, groups: AirportGroupRepository) -> None:
         self._airports = airports
@@ -63,6 +69,27 @@ class LocationResolver:
                         self._airports.within_radius(centre.latitude, centre.longitude, km)
                     )
         return frozenset(found)
+
+    def parse(self, text: str) -> tuple[LocationSpec, ...]:
+        """Specs from comma-separated places: airports, groups or `VAR+150km`.
+
+        A code that is both a group and an airport (BER, OSL) means the group (owner,
+        2026-12-06). Raises ValueError for text that isn't a place, and
+        UnknownAirportError for a code that is neither.
+        """
+        return tuple(self._parse_place(place.strip()) for place in text.split(","))
+
+    def _parse_place(self, place: str) -> LocationSpec:
+        if radius := _RADIUS.fullmatch(place):
+            return RadiusSpec(self._airports.get(radius[1]).iata, float(radius[2]))
+        if self._groups.find(place) is not None:
+            return GroupSpec(place)
+        if not (len(place) == 3 and place.isascii() and place.isalpha()):
+            raise ValueError(
+                f"{place!r} isn't a place: use an airport or group code (SOF, LON), or a "
+                "distance from an airport (VAR+150km)"
+            )
+        return AirportSpec(self._airports.get(place).iata)
 
     def resolve_request(self, request: SearchRequest) -> ResolvedLocations:
         """Both sides of a request. Raises LocationOverlapError if they share airports."""

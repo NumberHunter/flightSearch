@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from flightsearch!")
+"""flightSearch: the cheapest low-cost trips within flexible dates."""

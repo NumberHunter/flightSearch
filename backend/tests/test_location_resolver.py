@@ -171,3 +171,34 @@ def test_rejects_overlapping_sides() -> None:
     with pytest.raises(LocationOverlapError, match="PDV") as caught:
         RESOLVER.resolve_request(request((RadiusSpec("SOF", 150),), (GroupSpec("BG"),)))
     assert "SOF" in codes(caught.value.shared)
+
+
+# --- Places as text --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "specs"),
+    [
+        ("sof", (AirportSpec("SOF"),)),
+        ("VAR, SOF", (AirportSpec("VAR"), AirportSpec("SOF"))),
+        ("LON", (GroupSpec("LON"),)),
+        ("BG", (GroupSpec("BG"),)),
+        ("BER", (GroupSpec("BER"),)),  # also an airport: the group wins
+        ("VAR+150km", (RadiusSpec("VAR", 150),)),
+        ("var+99.5,SOF", (RadiusSpec("VAR", 99.5), AirportSpec("SOF"))),
+    ],
+)
+def test_parses_places(text: str, specs: tuple[LocationSpec, ...]) -> None:
+    assert RESOLVER.parse(text) == specs
+
+
+@pytest.mark.parametrize("text", ["", "SOF,", "Sofia", "VAR+", "VAR+150mi", "V1R"])
+def test_rejects_text_that_isnt_a_place(text: str) -> None:
+    with pytest.raises(ValueError, match="isn't a place"):
+        RESOLVER.parse(text)
+
+
+@pytest.mark.parametrize("text", ["XXX", "XXX+100km"])
+def test_rejects_unknown_codes(text: str) -> None:
+    with pytest.raises(UnknownAirportError, match="XXX"):
+        RESOLVER.parse(text)
