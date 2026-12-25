@@ -162,17 +162,37 @@ def parse_routes(valid_routes: object, *, origin: Airport, today: date) -> list[
     (`*LO`), and routes whose `endDate` is before `today`. Seasonal routes that
     haven't started yet are kept (owner, 2026-12-10).
     """
-    if not isinstance(valid_routes, dict):
-        raise _error(f"validRoutes should be an object, got {type(valid_routes).__name__}")
-    entries = valid_routes.get(origin.iata)
+    entries = _valid_routes(valid_routes).get(origin.iata)
     if entries is None:
         return []
+    return _origin_routes(origin.iata, entries, today)
+
+
+def parse_route_network(valid_routes: object, *, today: date) -> dict[str, list[str]]:
+    """Every airport's direct destinations, keyed by IATA code, filtered as `parse_routes`.
+
+    easyJet's city groups (`*LO`) are left out as origins too.
+    """
+    return {
+        code: _origin_routes(code, entries, today)
+        for code, entries in _valid_routes(valid_routes).items()
+        if not code.startswith(CITY_GROUP_PREFIX)
+    }
+
+
+def _valid_routes(valid_routes: object) -> dict[str, Any]:
+    if not isinstance(valid_routes, dict):
+        raise _error(f"validRoutes should be an object, got {type(valid_routes).__name__}")
+    return valid_routes
+
+
+def _origin_routes(origin: str, entries: object, today: date) -> list[str]:
     if not isinstance(entries, list):
-        raise _error(f"validRoutes[{origin.iata}] should be a list")
+        raise _error(f"validRoutes[{origin}] should be a list")
     routes: set[str] = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(code := entry.get("airportCode"), str):
-            raise _error(f"{origin.iata}: route entry has no airportCode: {entry!r}")
+            raise _error(f"{origin}: route entry has no airportCode: {entry!r}")
         if entry.get("isWorldwide") or code.startswith(CITY_GROUP_PREFIX):
             continue
         end = entry.get("endDate")
@@ -182,10 +202,10 @@ def parse_routes(valid_routes: object, *, origin: Airport, today: date) -> list[
     return sorted(routes)
 
 
-def _route_date(value: object, origin: Airport, code: str) -> date:
+def _route_date(value: object, origin: str, code: str) -> date:
     if not isinstance(value, str):
-        raise _error(f"{origin.iata}-{code}: endDate should be a string, got {value!r}")
+        raise _error(f"{origin}-{code}: endDate should be a string, got {value!r}")
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
-        raise _error(f"{origin.iata}-{code}: endDate is not a date: {value!r}") from exc
+        raise _error(f"{origin}-{code}: endDate is not a date: {value!r}") from exc

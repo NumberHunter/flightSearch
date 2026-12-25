@@ -4,6 +4,9 @@
 - `get_flights_for_day`: the timetable, every flight with times but no prices.
 - `get_routes`: the booking widget's list of destinations from an airport.
 
+For the cache, the fetch unit is a whole month for both the fare calendar and the
+timetable: Ryanair answers one month per request either way.
+
 Each endpoint has a saved real response in `tests/fixtures/ryanair/`.
 
 Ryanair publishes no rate limit. Retries, backoff on HTTP 429 and the cooldown after
@@ -13,6 +16,7 @@ HTTP 403 (a block from Ryanair's CDN) are handled by `ProviderHttpClient` in
 
 from __future__ import annotations
 
+import calendar
 from collections.abc import Callable
 from datetime import date, datetime
 from types import TracebackType
@@ -21,6 +25,7 @@ from typing import Self
 import httpx
 
 from flightsearch.domain import BASE_CURRENCY, Airport, Leg, Provider
+from flightsearch.providers.base import Fetched, LookupKind
 from flightsearch.providers.http import (
     MAX_RETRY_AFTER_WAIT,
     ProviderHttpClient,
@@ -34,7 +39,7 @@ from flightsearch.providers.ryanair.parsing import (
     parse_schedule,
 )
 
-__all__ = ["RyanairProvider", "month_starts", "retry_after_seconds"]
+__all__ = ["RyanairProvider", "month_bounds", "month_starts", "retry_after_seconds"]
 
 BASE_URL = "https://www.ryanair.com"
 CHEAPEST_PER_DAY_URL = BASE_URL + "/api/farfnd/v4/oneWayFares/{origin}/{destination}/cheapestPerDay"
@@ -67,6 +72,16 @@ def month_starts(date_from: date, date_to: date) -> list[date]:
     return months
 
 
+def month_bounds(date_from: date, date_to: date) -> tuple[date, date]:
+    """From the first day of `date_from`'s month to the last day of `date_to`'s month."""
+    if date_to < date_from:
+        raise ValueError(
+            f"date_to ({date_to.isoformat()}) is before date_from ({date_from.isoformat()})"
+        )
+    last_day = calendar.monthrange(date_to.year, date_to.month)[1]
+    return date_from.replace(day=1), date_to.replace(day=last_day)
+
+
 class RyanairProvider:
     """Fetches Ryanair's price calendars, one month per request.
 
@@ -77,6 +92,7 @@ class RyanairProvider:
 
     provider = Provider.RYANAIR
     lists_every_flight = True
+    quotes_requested_currency = True
 
     def __init__(
         self,
@@ -148,21 +164,57 @@ class RyanairProvider:
         The timetable is fetched for the whole month and filtered to the day. A route
         Ryanair doesn't fly returns an empty list.
         """
-        url = SCHEDULE_URL.format(
-            origin=origin.iata, destination=destination.iata, year=day.year, month=day.month
-        )
-        payload = await self._http.get_json(url)
-        legs = parse_schedule(
-            payload,
-            origin=origin,
-            destination=destination,
-            year=day.year,
-            month=day.month,
-            fetched_at=self._clock(),
-        )
+        legs = await self._schedule(origin, destination, day, day)
         return [leg for leg in legs if leg.departure.date() == day]
 
     async def get_routes(self, origin: Airport) -> list[str]:
         """IATA codes of every airport Ryanair flies to directly from `origin`, sorted."""
         payload = await self._http.get_json(ROUTES_URL.format(origin=origin.iata))
         return parse_routes(payload)
+
+    async def get_route_network(self) -> dict[str, list[str]] | None:
+        """None: Ryanair's route list comes one origin at a time."""
+        return None
+
+    # --- Fetch units for the cache -----------------------------------------------------
+
+    def fetch_range(self, kind: LookupKind, date_from: date, date_to: date) -> tuple[date, date]:
+        """Whole months: one request returns a month of fares or of timetable."""
+        return month_bounds(date_from, date_to)
+
+    async def fetch(
+        self,
+        kind: LookupKind,
+        origin: Airport,
+        destination: Airport,
+        start: date,
+        end: date,
+        currency: str = BASE_CURRENCY,
+    ) -> Fetched:
+        """Fares or timetable for every month from `start` to `end`."""
+        if kind is LookupKind.FARES:
+            fares = await self.get_daily_fares(origin, destination, start, end, currency)
+            return Fetched(start, end, fares=fares)
+        return Fetched(start, end, flights=await self._schedule(origin, destination, start, end))
+
+    async def _schedule(
+        self, origin: Airport, destination: Airport, date_from: date, date_to: date
+    ) -> list[Leg]:
+        """The timetable for every month the range touches, unfiltered within months."""
+        legs: list[Leg] = []
+        for month in month_starts(date_from, date_to):
+            url = SCHEDULE_URL.format(
+                origin=origin.iata, destination=destination.iata, year=month.year, month=month.month
+            )
+            payload = await self._http.get_json(url)
+            legs.extend(
+                parse_schedule(
+                    payload,
+                    origin=origin,
+                    destination=destination,
+                    year=month.year,
+                    month=month.month,
+                    fetched_at=self._clock(),
+                )
+            )
+        return legs

@@ -1,0 +1,13 @@
+# Local backing services. Start with `docker compose up -d` from this folder.
+# Redis is the price cache (owner, 2026-12-11); the named volume keeps it across restarts.
+services:
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+
+volumes:
+  redis-data:

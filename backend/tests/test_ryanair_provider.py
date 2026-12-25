@@ -11,6 +11,7 @@ import respx
 from flightsearch.domain import Provider
 from flightsearch.providers import (
     FlightPriceProvider,
+    LookupKind,
     ProviderRequestError,
     ProviderResponseError,
     ProviderThrottledError,
@@ -453,3 +454,54 @@ def test_rate_limiter_pause_never_shortens_a_wait() -> None:
 def test_rate_limiter_rejects_a_negative_pause() -> None:
     with pytest.raises(ValueError, match="negative"):
         RateLimiter(1).pause(-1)
+
+
+# --- Fetch units for the cache ---------------------------------------------------------
+
+
+def test_fetch_range_is_whole_months() -> None:
+    ryanair = RyanairProvider(httpx.AsyncClient())
+
+    assert ryanair.fetch_range(LookupKind.FARES, date(2026, 12, 10), date(2027, 2, 3)) == (
+        date(2026, 12, 1),
+        date(2027, 2, 28),
+    )
+    assert ryanair.fetch_range(LookupKind.FLIGHTS, date(2028, 2, 5), date(2028, 2, 5)) == (
+        date(2028, 2, 1),
+        date(2028, 2, 29),
+    )
+    assert ryanair.quotes_requested_currency is True
+
+
+async def test_fetch_fares_returns_the_whole_unit(
+    ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(URL).mock(side_effect=by_month)
+
+    fetched = await ryanair.fetch(LookupKind.FARES, SOF, BGY, date(2026, 12, 1), date(2026, 12, 31))
+
+    assert (fetched.start, fetched.end) == (date(2026, 12, 1), date(2026, 12, 31))
+    assert fetched.fares is not None
+    assert len(fetched.fares) == 24
+    assert fetched.flights is None
+
+
+async def test_fetch_flights_returns_the_whole_month_of_timetable(
+    ryanair: RyanairProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(SCHEDULE_URL).mock(
+        return_value=httpx.Response(200, json=fixture("schedule_SOF_BGY_2026-12.json"))
+    )
+
+    fetched = await ryanair.fetch(
+        LookupKind.FLIGHTS, SOF, BGY, date(2026, 12, 1), date(2026, 12, 31)
+    )
+
+    assert fetched.fares is None
+    assert fetched.flights is not None
+    assert len({leg.departure.date() for leg in fetched.flights}) > 1
+    assert all(leg.price is None for leg in fetched.flights)
+
+
+async def test_has_no_route_network(ryanair: RyanairProvider) -> None:
+    assert await ryanair.get_route_network() is None

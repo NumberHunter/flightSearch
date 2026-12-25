@@ -12,6 +12,7 @@ import respx
 from flightsearch.domain import Money, PriceConfidence, Provider
 from flightsearch.providers import (
     FlightPriceProvider,
+    LookupKind,
     ProviderRequestError,
     ProviderResponseError,
     ProviderThrottledError,
@@ -199,3 +200,55 @@ async def test_a_changed_homepage_raises(
 
     with pytest.raises(ProviderResponseError, match="__NEXT_DATA__"):
         await easyjet.get_routes(SOF)
+
+
+# --- Fetch units for the cache ---------------------------------------------------------
+
+
+def test_fetch_range_starts_today(easyjet: EasyJetProvider) -> None:
+    assert easyjet.fetch_range(LookupKind.FARES, date(2027, 1, 10), date(2027, 1, 12)) == (
+        date(2026, 12, 10),
+        date(2027, 1, 12),
+    )
+    assert easyjet.quotes_requested_currency is True
+
+
+async def test_fetch_covers_the_whole_schedule(
+    easyjet: EasyJetProvider, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(FARES).respond(json=SOF_LGW)
+
+    fetched = await easyjet.fetch(LookupKind.FARES, SOF, LGW, date(2026, 12, 10), date(2027, 1, 12))
+
+    assert route.call_count == 1
+    assert fetched.start == date(2026, 12, 10)
+    assert fetched.end == date(2027, 4, 25)  # the schedule's last day
+    assert fetched.fares == fetched.flights
+    assert fetched.fares is not None
+    assert all(leg.departure.date() >= date(2026, 12, 10) for leg in fetched.fares)
+
+
+async def test_fetch_of_a_route_not_flown_covers_the_asked_range(
+    easyjet: EasyJetProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(FARES).respond(json=[])
+
+    fetched = await easyjet.fetch(LookupKind.FARES, VAR, LGW, date(2026, 12, 10), date(2027, 1, 12))
+
+    assert (fetched.start, fetched.end, fetched.fares) == (
+        date(2026, 12, 10),
+        date(2027, 1, 12),
+        [],
+    )
+
+
+async def test_lists_the_whole_route_network(
+    easyjet: EasyJetProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(HOMEPAGE).respond(text=homepage_html())
+
+    network = await easyjet.get_route_network()
+
+    assert network["SOF"] == ["LGW", "MAN", "ORY"]
+    assert network["BOJ"] == ["BER", "BRS", "LGW", "MAN"]
+    assert not any(code.startswith("*") for code in network)

@@ -6,6 +6,10 @@
   the cheapest has a price; the rest are CHECK legs.
 - `get_routes`: the route map (`asset/map`), fetched once and kept.
 
+For the cache, the fetch unit is the requested range rounded up to whole 42-day
+windows, and one fetch fills both lookups: the timetable has the cheapest flight's
+price and every departure of each day.
+
 The calendar has no arrival times. They come from the smart search
 (`search/SmartSearchCheapFlightsV2`), which gives each route's flight duration: one
 request per origin, kept for the provider's lifetime. A route missing from it gets
@@ -20,8 +24,8 @@ first route's currency.
 
 The API version in the URL changes often, and an outdated one gets HTTP 404. Reading
 it from the homepage doesn't work: the homepage answers non-browser clients with
-HTTP 405. So the version is a setting (`api_version`), and a 404 raises an error that
-says to update it.
+HTTP 405. So the version is a setting (`WIZZAIR_API_VERSION`, passed in as
+`api_version`), and a 404 raises an error that says to update it.
 
 Each endpoint has a saved real response in `tests/fixtures/wizzair/`.
 """
@@ -37,20 +41,26 @@ from typing import Self
 import httpx
 
 from flightsearch.domain import BASE_CURRENCY, Airport, Leg, Provider
-from flightsearch.providers.base import ProviderRequestError, ProviderResponseError
+from flightsearch.providers.base import (
+    Fetched,
+    LookupKind,
+    ProviderRequestError,
+    ProviderResponseError,
+)
 from flightsearch.providers.http import MAX_RETRY_AFTER_WAIT, ProviderHttpClient, utc_now
 from flightsearch.providers.rate_limit import RateLimiter
 from flightsearch.providers.wizzair.parsing import (
     parse_flight_durations,
+    parse_route_network,
     parse_routes,
     parse_timetable,
     timetable_has_flights,
     validation_codes,
 )
 
-# Read from the homepage's `window.__NUXT__.config.apiUrl` on 2026-12-10 (it was 29.29.0
-# on 2026-12-06). Update it when requests start failing with HTTP 404.
-DEFAULT_API_VERSION = "29.31.0"
+# The fallback when WIZZAIR_API_VERSION isn't set (see `flightsearch.settings`). Read from the
+# homepage's `window.__NUXT__.config.apiUrl` on 2026-12-25; it changes every few days.
+DEFAULT_API_VERSION = "29.33.0"
 API_URL = "https://be.wizzair.com/{version}/Api/{path}"
 TIMETABLE_PATH = "search/timetableV2"
 SMART_SEARCH_PATH = "search/SmartSearchCheapFlightsV2"
@@ -94,6 +104,7 @@ class WizzAirProvider:
 
     provider = Provider.WIZZAIR
     lists_every_flight = True
+    quotes_requested_currency = False  # always the departure airport's currency
 
     def __init__(
         self,
@@ -151,24 +162,53 @@ class WizzAirProvider:
         currency, and the legs say which. A route Wizz Air doesn't fly returns an
         empty list.
         """
-        return await self._timetable(origin, destination, date_from, date_to, every_flight=False)
+        fares, _ = await self._timetable(origin, destination, date_from, date_to)
+        return fares
 
     async def get_flights_for_day(
         self, origin: Airport, destination: Airport, day: date
     ) -> list[Leg]:
         """Every departure on `day`. The cheapest has its price; the others are CHECK legs."""
-        return await self._timetable(origin, destination, day, day, every_flight=True)
+        _, flights = await self._timetable(origin, destination, day, day)
+        return flights
 
     async def get_routes(self, origin: Airport) -> list[str]:
         """IATA codes of every airport Wizz Air flies to directly from `origin`, sorted.
 
         The route map covers the whole network, so it's fetched once and kept.
         """
+        return parse_routes(await self._map(), origin=origin)
+
+    async def get_route_network(self) -> dict[str, list[str]]:
+        """Every airport's direct destinations: the route map covers the whole network."""
+        return parse_route_network(await self._map())
+
+    async def _map(self) -> object:
         if self._route_map is None:
             self._route_map = await self._api_json(
                 "GET", MAP_PATH, params={"languageCode": "en-gb"}
             )
-        return parse_routes(self._route_map, origin=origin)
+        return self._route_map
+
+    # --- Fetch units for the cache -----------------------------------------------------
+
+    def fetch_range(self, kind: LookupKind, date_from: date, date_to: date) -> tuple[date, date]:
+        """Whole 42-day windows from `date_from`: a shorter request costs the same."""
+        windows = date_windows(date_from, date_to, MAX_DAYS_PER_REQUEST)
+        return date_from, date_from + timedelta(days=len(windows) * MAX_DAYS_PER_REQUEST - 1)
+
+    async def fetch(
+        self,
+        kind: LookupKind,
+        origin: Airport,
+        destination: Airport,
+        start: date,
+        end: date,
+        currency: str = BASE_CURRENCY,
+    ) -> Fetched:
+        """Both lookups from the same timetable requests, whichever kind was asked for."""
+        fares, flights = await self._timetable(origin, destination, start, end)
+        return Fetched(start, end, fares=fares, flights=flights)
 
     # --- Calendar ----------------------------------------------------------------------
 
@@ -178,37 +218,37 @@ class WizzAirProvider:
         destination: Airport,
         date_from: date,
         date_to: date,
-        *,
-        every_flight: bool,
-    ) -> list[Leg]:
+    ) -> tuple[list[Leg], list[Leg]]:
+        """(cheapest flight of each day, every flight of each day) in the range."""
         payloads: list[object] = []
         for start, end in date_windows(date_from, date_to, MAX_DAYS_PER_REQUEST):
             payload = await self._fetch_timetable(origin, destination, start, end)
             if payload is None:
-                return []  # Wizz Air doesn't fly this route at all
+                return [], []  # Wizz Air doesn't fly this route at all
             payloads.append(payload)
 
         if not any(
             timetable_has_flights(p, origin=origin, destination=destination) for p in payloads
         ):
-            return []  # nothing to time, so no need to look up the duration
+            return [], []  # nothing to time, so no need to look up the duration
         duration = await self._duration(origin, destination)
         if duration is None:
-            return []
+            return [], []
 
-        legs: list[Leg] = []
         fetched_at = self._clock()
+        both: tuple[list[Leg], list[Leg]] = ([], [])
         for payload in payloads:
-            parsed = parse_timetable(
-                payload,
-                origin=origin,
-                destination=destination,
-                duration=duration,
-                fetched_at=fetched_at,
-                every_flight=every_flight,
-            )
-            legs.extend(leg for leg in parsed if date_from <= leg.departure.date() <= date_to)
-        return legs
+            for legs, every_flight in zip(both, (False, True), strict=True):
+                parsed = parse_timetable(
+                    payload,
+                    origin=origin,
+                    destination=destination,
+                    duration=duration,
+                    fetched_at=fetched_at,
+                    every_flight=every_flight,
+                )
+                legs.extend(leg for leg in parsed if date_from <= leg.departure.date() <= date_to)
+        return both
 
     async def _fetch_timetable(
         self, origin: Airport, destination: Airport, start: date, end: date
@@ -295,7 +335,7 @@ class WizzAirProvider:
                 self.provider,
                 f"{url} returned HTTP 404: API version {self._api_version} is probably "
                 "outdated. Find the current one in the apiUrl on wizzair.com's homepage "
-                "and pass it as api_version.",
+                "and set WIZZAIR_API_VERSION to it (the api_version argument).",
             )
         return response
 

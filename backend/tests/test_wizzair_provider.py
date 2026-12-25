@@ -13,6 +13,7 @@ import respx
 from flightsearch.domain import Money, PriceConfidence, Provider
 from flightsearch.providers import (
     FlightPriceProvider,
+    LookupKind,
     ProviderRequestError,
     ProviderResponseError,
     ProviderThrottledError,
@@ -200,7 +201,7 @@ async def test_an_outdated_api_version_says_so(
 ) -> None:
     respx_mock.post(TIMETABLE).respond(404, text="<html>Not found</html>")
 
-    with pytest.raises(ProviderResponseError, match="api_version"):
+    with pytest.raises(ProviderResponseError, match="WIZZAIR_API_VERSION"):
         await wizz.get_daily_fares(VAR, BGY, date(2027, 2, 1), date(2027, 3, 14))
 
 
@@ -317,3 +318,50 @@ def test_date_windows_rejects_bad_input() -> None:
         date_windows(date(2027, 1, 2), date(2027, 1, 1), 42)
     with pytest.raises(ValueError, match="max_days"):
         date_windows(date(2027, 1, 1), date(2027, 1, 2), 0)
+
+
+# --- Fetch units for the cache ---------------------------------------------------------
+
+
+def test_fetch_range_is_whole_42_day_windows() -> None:
+    wizz = WizzAirProvider(httpx.AsyncClient())
+
+    assert wizz.fetch_range(LookupKind.FARES, date(2027, 1, 10), date(2027, 1, 12)) == (
+        date(2027, 1, 10),
+        date(2027, 2, 20),
+    )
+    assert wizz.fetch_range(LookupKind.FLIGHTS, date(2027, 1, 1), date(2027, 2, 12)) == (
+        date(2027, 1, 1),
+        date(2027, 3, 25),
+    )
+    assert wizz.quotes_requested_currency is False
+
+
+async def test_one_fetch_returns_fares_and_flights(
+    wizz: WizzAirProvider, respx_mock: respx.MockRouter
+) -> None:
+    timetable = respx_mock.post(TIMETABLE).respond(
+        json=load("timetable_LTN_SOF_and_SOF_LTN_2026-12-07_2027-01-17.json")
+    )
+    respx_mock.post(SMART_SEARCH).respond(json=smart_search("LTN", {"SOF": 200}))
+
+    fetched = await wizz.fetch(LookupKind.FARES, LTN, SOF, date(2026, 12, 7), date(2027, 1, 17))
+
+    assert timetable.call_count == 1
+    assert fetched.fares is not None
+    assert fetched.flights is not None
+    assert len(fetched.fares) == 41
+    assert len(fetched.flights) > len(fetched.fares)
+
+
+async def test_lists_the_whole_route_network(
+    wizz: WizzAirProvider, respx_mock: respx.MockRouter
+) -> None:
+    respx_mock.get(MAP).respond(json=load("map.json"))
+
+    network = await wizz.get_route_network()
+
+    assert len(network["VAR"]) == 26
+    assert len(network["SOF"]) == 41
+    assert "MIL" not in network  # city groups aren't origins
+    assert await wizz.get_routes(VAR) == network["VAR"]

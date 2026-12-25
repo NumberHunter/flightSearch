@@ -3,6 +3,7 @@
 from flightsearch.providers.wizzair.parsing import (
     booking_url,
     parse_flight_durations,
+    parse_route_network,
     parse_routes,
     parse_timetable,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "WizzAirProvider",
     "booking_url",
     "parse_flight_durations",
+    "parse_route_network",
     "parse_routes",
     "parse_timetable",
 ]

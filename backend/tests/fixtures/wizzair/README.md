@@ -46,10 +46,11 @@ according to the `flywizz` library. It isn't needed.
 - The homepage answers non-browser clients (our `flightsearch/0.1` user agent) with
   HTTP 405, so the adapter can't read the version from it, and we don't pretend to be
   a browser.
-- **Adapter behaviour (owner, 2026-12-07):** the version is a manual setting,
-  `WizzAirProvider(api_version=...)`, defaulting to the version last read from the homepage
-  (`29.31.0` on 2026-12-10, two versions on from the fixtures' `29.29.0`). A 404 raises an error
-  saying to look up the current version in the homepage's `apiUrl` and update it.
+- **Adapter behaviour (owner, 2026-12-07 and 2026-12-25):** the version is a manual setting,
+  the environment variable `WIZZAIR_API_VERSION` (see `backend/.env.example`), passed in as
+  `WizzAirProvider(api_version=...)`. The fallback in the code is the version last read from the
+  homepage (`29.33.0` on 2026-12-25; the fixtures are from `29.29.0`). A 404 raises an error
+  saying to look up the current version in the homepage's `apiUrl` and update the setting.
 - `https://www.wizzair.com/buildnumber`, which older libraries use, now returns
   404.
 

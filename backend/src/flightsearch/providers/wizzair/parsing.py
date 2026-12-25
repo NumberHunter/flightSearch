@@ -235,26 +235,43 @@ def parse_routes(payload: object, *, origin: Airport) -> list[str]:
     City groups (`isFakeStation`, e.g. LON, MIL) are left out. An airport Wizz Air
     doesn't serve isn't in the map at all, which gives an empty list.
     """
+    cities, fake = _map_cities(payload)
+    found = next((city for city in cities if city["iata"] == origin.iata), None)
+    if found is None:
+        return []
+    return _city_routes(found, fake)
+
+
+def parse_route_network(payload: object) -> dict[str, list[str]]:
+    """Every airport's direct destinations from the route map, keyed by IATA code.
+
+    City groups are left out, as origins and as destinations.
+    """
+    cities, fake = _map_cities(payload)
+    return {city["iata"]: _city_routes(city, fake) for city in cities if city["iata"] not in fake}
+
+
+def _map_cities(payload: object) -> tuple[list[dict[str, Any]], set[str]]:
     if not isinstance(payload, dict) or not isinstance(cities := payload.get("cities"), list):
         raise _error("Route map has no 'cities' list")
     fake: set[str] = set()
-    found: dict[str, Any] | None = None
     for city in cities:
         if not isinstance(city, dict) or not isinstance(city.get("iata"), str):
             raise _error(f"Route map entry has no IATA code: {city!r}")
         if city.get("isFakeStation"):
             fake.add(city["iata"])
-        if city["iata"] == origin.iata:
-            found = city
-    if found is None:
-        return []
-    connections = found.get("connections")
+    return cities, fake
+
+
+def _city_routes(city: dict[str, Any], fake: set[str]) -> list[str]:
+    code = city["iata"]
+    connections = city.get("connections")
     if not isinstance(connections, list):
-        raise _error(f"{origin.iata} has no 'connections' list in the route map")
+        raise _error(f"{code} has no 'connections' list in the route map")
     routes: set[str] = set()
     for connection in connections:
         if not isinstance(connection, dict) or not isinstance(connection.get("iata"), str):
-            raise _error(f"{origin.iata}: route map connection has no IATA code: {connection!r}")
+            raise _error(f"{code}: route map connection has no IATA code: {connection!r}")
         if connection["iata"] in fake or connection.get("isDirectFlight") is False:
             continue
         routes.add(connection["iata"])

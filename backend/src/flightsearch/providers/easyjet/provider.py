@@ -9,6 +9,9 @@
   is the only one we can see. `lists_every_flight` is False to say so.
 - `get_routes`: the route list embedded in the homepage, fetched once and kept.
 
+For the cache, the fetch unit is today to the end of the published schedule, and one
+fetch fills both lookups, since the calendar's flight is the only one we see.
+
 Prices come in the requested currency (easyJet honours it). They're cached by
 easyJet and can be a few euros off the live price.
 
@@ -25,10 +28,11 @@ from typing import Self
 import httpx
 
 from flightsearch.domain import BASE_CURRENCY, Airport, Leg, Provider
-from flightsearch.providers.base import ProviderRequestError
+from flightsearch.providers.base import Fetched, LookupKind, ProviderRequestError
 from flightsearch.providers.easyjet.parsing import (
     extract_valid_routes,
     parse_lowest_daily_fares,
+    parse_route_network,
     parse_routes,
 )
 from flightsearch.providers.http import MAX_RETRY_AFTER_WAIT, ProviderHttpClient, utc_now
@@ -54,6 +58,7 @@ class EasyJetProvider:
 
     provider = Provider.EASYJET
     lists_every_flight = False  # only the cheapest flight of each day is visible
+    quotes_requested_currency = True
 
     def __init__(
         self,
@@ -110,21 +115,7 @@ class EasyJetProvider:
             raise ValueError(
                 f"date_to ({date_to.isoformat()}) is before date_from ({date_from.isoformat()})"
             )
-        payload = await self._http.get_json(
-            LOWEST_DAILY_FARES_URL,
-            {
-                "departureAirport": origin.iata,
-                "arrivalAirport": destination.iata,
-                "currency": currency,
-            },
-        )
-        legs = parse_lowest_daily_fares(
-            payload,
-            origin=origin,
-            destination=destination,
-            currency=currency,
-            fetched_at=self._clock(),
-        )
+        legs = await self._calendar(origin, destination, currency)
         return [leg for leg in legs if date_from <= leg.departure.date() <= date_to]
 
     async def get_flights_for_day(
@@ -143,9 +134,63 @@ class EasyJetProvider:
         Routes that have ended are left out; seasonal ones that haven't started yet are
         kept. The homepage covers the whole network, so it's fetched once and kept.
         """
+        return parse_routes(await self._routes(), origin=origin, today=self._clock().date())
+
+    async def get_route_network(self) -> dict[str, list[str]]:
+        """Every airport's direct destinations: the homepage lists the whole network."""
+        return parse_route_network(await self._routes(), today=self._clock().date())
+
+    # --- Fetch units for the cache -----------------------------------------------------
+
+    def fetch_range(self, kind: LookupKind, date_from: date, date_to: date) -> tuple[date, date]:
+        """From today (or `date_from`, if earlier) on: one request returns the whole
+        schedule. `fetch` extends the end to the schedule's last day."""
+        if date_to < date_from:
+            raise ValueError(
+                f"date_to ({date_to.isoformat()}) is before date_from ({date_from.isoformat()})"
+            )
+        return min(date_from, self._clock().date()), date_to
+
+    async def fetch(
+        self,
+        kind: LookupKind,
+        origin: Airport,
+        destination: Airport,
+        start: date,
+        end: date,
+        currency: str = BASE_CURRENCY,
+    ) -> Fetched:
+        """The whole schedule from `start`, as both fares and flights."""
+        legs = [
+            leg
+            for leg in await self._calendar(origin, destination, currency)
+            if leg.departure.date() >= start
+        ]
+        last = max((leg.departure.date() for leg in legs), default=end)
+        return Fetched(start, max(end, last), fares=legs, flights=list(legs))
+
+    async def _calendar(self, origin: Airport, destination: Airport, currency: str) -> list[Leg]:
+        """The route's whole published schedule: the cheapest flight of each day."""
+        payload = await self._http.get_json(
+            LOWEST_DAILY_FARES_URL,
+            {
+                "departureAirport": origin.iata,
+                "arrivalAirport": destination.iata,
+                "currency": currency,
+            },
+        )
+        return parse_lowest_daily_fares(
+            payload,
+            origin=origin,
+            destination=destination,
+            currency=currency,
+            fetched_at=self._clock(),
+        )
+
+    async def _routes(self) -> object:
         if self._valid_routes is None:
             self._valid_routes = await self._fetch_valid_routes()
-        return parse_routes(self._valid_routes, origin=origin, today=self._clock().date())
+        return self._valid_routes
 
     async def _fetch_valid_routes(self) -> object:
         response = await self._http.send("GET", HOMEPAGE_URL, headers={"Accept": "text/html"})
