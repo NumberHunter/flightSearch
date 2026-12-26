@@ -3,11 +3,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from flightsearch.domain.airport import Airport
 from flightsearch.domain.leg import Leg, PriceConfidence
 from flightsearch.domain.money import ExchangeRates, Money, has_mixed_currencies, sum_prices
+
+# Being at an airport at any time from midnight to this hour counts as overnight.
+NIGHT_ENDS = time(5)
+
+
+@dataclass(frozen=True, slots=True)
+class Connection:
+    """The wait between two legs, at the airport where they meet."""
+
+    airport: Airport
+    arrival: datetime
+    departure: datetime
+
+    @property
+    def duration(self) -> timedelta:
+        return self.departure - self.arrival
+
+    @property
+    def is_overnight(self) -> bool:
+        """Whether any of it is between midnight and 05:00, local time."""
+        return self.arrival.time() < NIGHT_ENDS or self.departure.date() > self.arrival.date()
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +102,17 @@ class Journey:
         return self.stops > 0
 
     @property
-    def layovers(self) -> tuple[timedelta, ...]:
-        """Time on the ground at each connection, in order. Empty for a direct journey."""
+    def connections(self) -> tuple[Connection, ...]:
+        """The stops between legs, in order. Empty for a direct journey."""
         return tuple(
-            following.departure - previous.arrival
+            Connection(previous.destination, previous.arrival, following.departure)
             for previous, following in zip(self.legs, self.legs[1:], strict=False)
         )
+
+    @property
+    def layovers(self) -> tuple[timedelta, ...]:
+        """Time on the ground at each connection, in order. Empty for a direct journey."""
+        return tuple(connection.duration for connection in self.connections)
 
     def total_price(self, rates: ExchangeRates | None = None) -> Money | None:
         """Sum of the leg prices; see `money.sum_prices` for the currency rules.

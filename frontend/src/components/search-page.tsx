@@ -42,6 +42,7 @@ export function SearchPage() {
           result={search.data}
           error={search.error}
           searching={search.isFetching}
+          onAddStops={searched.stops ? undefined : () => submit({ ...searched, stops: true })}
         />
       )}
     </>

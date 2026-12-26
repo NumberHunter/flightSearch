@@ -59,7 +59,7 @@ def create_app(
 
     @app.post("/searches", responses=_ERRORS)
     async def search(body: SearchIn, orchestrator: Running) -> SearchOut:
-        """The cheapest direct trips. Answers when every airline has been checked."""
+        """The cheapest trips. Answers when every airline has been checked."""
         with _invalid_as_422():
             request = body.to_domain(reference.resolver)
             result = await orchestrator.search(request)

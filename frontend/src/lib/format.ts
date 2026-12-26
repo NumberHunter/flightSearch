@@ -35,6 +35,17 @@ export function formatDuration(minutes: number): string {
   return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
 }
 
+/** Direct, 1 stop, or both directions when they differ. */
+export function formatStops(trip: Trip): string {
+  const name = (stops: number) => (stops === 0 ? "direct" : "1 stop");
+  const out = name(trip.outbound.stops);
+  const back = trip.inbound === null ? out : name(trip.inbound.stops);
+  return out === back ? out : `${out} out, ${back} back`;
+}
+
+export const hasStop = (trip: Trip) =>
+  trip.outbound.stops > 0 || (trip.inbound !== null && trip.inbound.stops > 0);
+
 export const formatNights = (nights: number) => `${nights} night${nights === 1 ? "" : "s"}`;
 
 export function formatAge(milliseconds: number): string {
@@ -65,7 +76,10 @@ export function airportChanges(trip: Trip, label: (code: string) => string): str
   return changes;
 }
 
-export function explainNoTrips(result: SearchResult): string {
+export function explainNoTrips(result: SearchResult, withStops: boolean): string {
+  if (withStops) {
+    return "No direct flights or connections fit this search.";
+  }
   if (result.airlines.some((airline) => airline.routes.length > 0)) {
     return "There are direct flights, but none that fit these dates.";
   }

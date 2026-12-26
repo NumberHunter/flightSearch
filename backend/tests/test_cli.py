@@ -130,6 +130,16 @@ def test_shows_each_flight_with_its_price() -> None:
     assert "Checked Ryanair (1 route) in 1.2 s." in text
 
 
+def test_shows_the_wait_at_a_stop() -> None:
+    onward = leg(STN, BGY, "2027-01-06 09:00", "2027-01-06 12:00", "12.00")
+    text = format_result(result(Trip(Journey.of(OUT, onward))), now=NOW)
+
+    assert "1. 22.00 EUR, 1 stop, checked 5 min ago" in text
+    assert "wait 9 h 40 min in STN, overnight" in text
+    assert text.count("Out ") == 1
+    assert "separate tickets" in text
+
+
 def test_marks_an_arrival_after_midnight() -> None:
     assert "23:20 SOF -> 00:25 (+1 day) BGY" in format_result(result(trip(LATE)), now=NOW)
 
@@ -227,6 +237,16 @@ def test_builds_the_request(orchestrator: FakeOrchestrator) -> None:
     assert request.dates == FlexibleDates(JAN, StayRange(3, 7))
     assert not request.allow_different_return_airport
     assert request.max_results == 5
+
+
+def test_stop_options(orchestrator: FakeOrchestrator) -> None:
+    options = ("--stops", "1", "--connection", "1.5-6", "--no-overnight")
+    assert run("SOF", "LON", "--depart", "2027-01-05", *options).exit_code == 0
+    [search] = orchestrator.requests
+    assert search.max_stops == 1
+    assert search.min_connection == timedelta(minutes=90)
+    assert search.max_layover == timedelta(hours=6)
+    assert not search.allow_overnight_connections
 
 
 def test_shows_30_trips_unless_told_otherwise(orchestrator: FakeOrchestrator) -> None:

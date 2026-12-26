@@ -10,13 +10,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from search_helpers import SOF, STN, FakeAirline, leg
+from search_helpers import AIRPORTS, BGY, SOF, STN, FakeAirline, leg
 
 from flightsearch.api import create_app
 from flightsearch.bootstrap import load_reference_data
 from flightsearch.domain import ExchangeRates, Provider
 from flightsearch.search import Orchestrator
 
+VIE = AIRPORTS.get("VIE")
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 OUT = leg(SOF, STN, "2026-12-05 22:00", "2026-12-05 23:20", "10.00")
 BACK = leg(STN, SOF, "2026-12-09 06:00", "2026-12-09 11:00", "8.00", currency="GBP")
@@ -103,6 +104,29 @@ def test_every_kind_of_dates(client: TestClient, dates: dict[str, Any]) -> None:
     assert len(response.json()["trips"]) == 1
 
 
+def test_a_trip_with_a_stop_can_be_found_and_refreshed(
+    client: TestClient, airline: FakeAirline
+) -> None:
+    airline.legs = [
+        leg(SOF, VIE, "2026-12-05 08:00", "2026-12-05 09:20", "10.00"),
+        leg(VIE, BGY, "2026-12-05 13:00", "2026-12-05 16:00", "12.00"),
+        leg(BGY, VIE, "2026-12-20 13:00", "2026-12-20 14:00", "12.00"),
+    ]
+    one_way = {"type": "exact", "depart": "2026-12-05"}
+    search = body(one_way, destination=["BGY"], max_stops=1, connection={"min_hours": 1.5})
+
+    result = client.post("/searches", json=search).json()
+
+    [trip] = result["trips"]
+    assert trip["outbound"]["connections"] == [
+        {"airport": "VIE", "duration_minutes": 220, "overnight": False}
+    ]
+    assert result["connection_airports"] == ["VIE"]
+    refreshed = client.post("/trips/refresh", json=trip)
+    assert refreshed.status_code == 200
+    assert refreshed.json()["trip"]["total"]["euros"]["amount"] == "22.00"
+
+
 def test_no_trips_is_not_an_error(client: TestClient) -> None:
     response = client.post("/searches", json=body(destination=["MIL"]))
 
@@ -125,6 +149,8 @@ def test_no_trips_is_not_an_error(client: TestClient) -> None:
             "at most 366 days",
         ),
         (body(max_results=1000), "max_results: "),
+        (body(max_stops=2), "max_stops: "),
+        (body(connection={"min_hours": 5, "max_hours": 4}), "longer than the shortest"),
         (body(max_result=5), "max_result: "),
     ],
 )

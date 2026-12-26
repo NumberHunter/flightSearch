@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Search
-         * @description The cheapest direct trips. Answers when every airline has been checked.
+         * @description The cheapest trips. Answers when every airline has been checked.
          */
         post: operations["search_searches_post"];
         delete?: never;
@@ -118,6 +118,37 @@ export interface components {
             depart?: components["schemas"]["WindowIn"] | null;
         };
         /**
+         * ConnectionIn
+         * @description Which waits between two flights to allow. Overnight means any time between
+         *     midnight and 05:00.
+         */
+        ConnectionIn: {
+            /**
+             * Min Hours
+             * @default 2
+             */
+            min_hours: number;
+            /**
+             * Max Hours
+             * @default 24
+             */
+            max_hours: number;
+            /**
+             * Overnight
+             * @default true
+             */
+            overnight: boolean;
+        };
+        /** ConnectionOut */
+        ConnectionOut: {
+            /** Airport */
+            airport: string;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Overnight */
+            overnight: boolean;
+        };
+        /**
          * ErrorOut
          * @description Every error has one sentence to show to the user.
          */
@@ -190,10 +221,15 @@ export interface components {
             /** Legs */
             legs: components["schemas"]["FlightIn"][];
         };
-        /** JourneyOut */
+        /**
+         * JourneyOut
+         * @description `connections` are the waits between legs. Each leg is a separate ticket.
+         */
         JourneyOut: {
             /** Legs */
             legs: components["schemas"]["LegOut"][];
+            /** Connections */
+            connections: components["schemas"]["ConnectionOut"][];
             /** Duration Minutes */
             duration_minutes: number;
             /** Stops */
@@ -315,6 +351,19 @@ export interface components {
              */
             same_airports: boolean;
             /**
+             * Max Stops
+             * @default 0
+             */
+            max_stops: number;
+            /**
+             * @default {
+             *       "min_hours": 2,
+             *       "max_hours": 24,
+             *       "overnight": true
+             *     }
+             */
+            connection: components["schemas"]["ConnectionIn"];
+            /**
              * Max Results
              * @default 30
              */
@@ -323,6 +372,7 @@ export interface components {
         /**
          * SearchOut
          * @description `airlines` explains an empty result: no routes means nobody flies there direct.
+         *     `connection_airports` are where stops were tried.
          */
         SearchOut: {
             /** Trips */
@@ -331,6 +381,8 @@ export interface components {
             warnings: string[];
             /** Airlines */
             airlines: components["schemas"]["AirlineOut"][];
+            /** Connection Airports */
+            connection_airports: string[];
             /** Seconds */
             seconds: number;
         };

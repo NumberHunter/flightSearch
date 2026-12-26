@@ -42,6 +42,10 @@ RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
 MAX_RETRY_AFTER_WAIT = 10.0  # a longer Retry-After means a cooldown, not a wait
 THROTTLED_COOLDOWN = 60.0  # HTTP 429 without a usable Retry-After
 BLOCKED_COOLDOWN = 300.0  # HTTP 403
+# An airline that's down, or refusing us with server errors, isn't asked again for a while
+# once this many requests in a row have failed, each after all its retries.
+MAX_FAILURES_IN_A_ROW = 3
+UNAVAILABLE_COOLDOWN = 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +109,7 @@ class ProviderHttpClient:
         self._max_retry_after_wait = max_retry_after_wait
         self._blocked_hint = blocked_hint
         self._blocked_until: datetime | None = None
+        self._failures_in_a_row = 0
         self._clock = clock
         self._retrying = AsyncRetrying(
             stop=stop_after_attempt(max_attempts),
@@ -146,7 +151,12 @@ class ProviderHttpClient:
         except _TransientError as exc:
             if exc.status_code == 429:  # still throttled after every short wait
                 raise self._cool_down(THROTTLED_COOLDOWN, f"{url}: {exc}") from exc
+            self._failures_in_a_row += 1
+            if self._failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
+                self._failures_in_a_row = 0
+                raise self._cool_down(UNAVAILABLE_COOLDOWN, f"{url}: {exc}") from exc
             raise ProviderUnavailableError(self.provider, f"{url}: {exc}") from exc
+        self._failures_in_a_row = 0
         return response
 
     def decode_json(self, response: httpx.Response, url: str) -> object:
@@ -201,7 +211,7 @@ class ProviderHttpClient:
         if remaining > 0:
             raise ProviderThrottledError(
                 self.provider,
-                f"{url}: not sent, still cooling down after being throttled "
+                f"{url}: not sent, still cooling down after the airline refused requests "
                 f"({remaining:.0f} s left)",
                 retry_after=remaining,
             )

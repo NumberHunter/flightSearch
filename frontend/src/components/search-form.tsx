@@ -10,7 +10,15 @@ const TAB_NAMES: Record<Tab, string> = {
   be_there_on: "Be there on",
 };
 
-type TextField = "depart" | "until" | "returnOn" | "beThere" | "minNights" | "maxNights";
+type TextField =
+  | "depart"
+  | "until"
+  | "returnOn"
+  | "beThere"
+  | "minNights"
+  | "maxNights"
+  | "minWait"
+  | "maxWait";
 
 interface Props {
   initial: SearchForm;
@@ -100,6 +108,20 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
         )}
       </div>
 
+      {form.stops && (
+        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {input("minWait", "Shortest wait (hours)", "number")}
+          {input("maxWait", "Longest wait (hours)", "number")}
+          <div className="col-span-2 sm:pt-8">
+            <Checkbox
+              label="No overnight connections"
+              checked={!form.overnight}
+              onChange={(none) => change({ overnight: !none })}
+            />
+          </div>
+        </div>
+      )}
+
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap gap-x-6 gap-y-2">
           {form.tab === "flexible" && (
@@ -109,6 +131,11 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
               onChange={(oneWay) => change({ oneWay })}
             />
           )}
+          <Checkbox
+            label="Up to 1 stop (slower)"
+            checked={form.stops}
+            onChange={(stops) => change({ stops })}
+          />
           <Checkbox
             label="Allow returning from or to a different airport"
             checked={!form.sameAirports}
@@ -146,6 +173,7 @@ function Field({ label, type, value, error, onChange }: FieldProps) {
         id={id}
         type={type}
         min={type === "number" ? 0 : undefined}
+        step={type === "number" ? "any" : undefined}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         aria-invalid={error !== undefined}

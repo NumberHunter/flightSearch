@@ -11,6 +11,7 @@ and return departure at the destination, as `Trip.nights` does.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -31,8 +32,9 @@ from flightsearch.domain.search_request import BE_THERE_MIN_NIGHTS
 JourneyCheck = Callable[[Journey], bool]
 PairCheck = Callable[[Journey, Journey], bool]
 
-# How many days after its departure date a journey can arrive, in local dates. Ryanair
-# flights land the same day or, past midnight, the next. Raise it for long connections.
+# How many days after its departure date a flight can arrive, in local dates: the same
+# day or, past midnight, the next. A journey with a stop can take longer; see
+# `arrival_day_offset`.
 MAX_ARRIVAL_DAY_OFFSET = 1
 
 
@@ -138,8 +140,36 @@ class FetchWindows:
     inbound: DateWindow | None
 
 
-def fetch_windows(dates: DateMode) -> FetchWindows:
+def arrival_day_offset(request: SearchRequest) -> int:
+    """How many days after its departure date a journey can arrive, in local dates."""
+    if request.max_stops == 0:
+        return MAX_ARRIVAL_DAY_OFFSET
+    return _onward_day_offset(request.max_layover) + MAX_ARRIVAL_DAY_OFFSET
+
+
+def onward_window(
+    first: DateWindow, max_layover: timedelta, *, arrive_before: date | None = None
+) -> DateWindow | None:
+    """Days a connecting flight can leave, for journeys that leave within `first`.
+
+    None if that would always be too late to arrive before `arrive_before`.
+    """
+    end = first.end + _days(_onward_day_offset(max_layover))
+    if arrive_before is not None:
+        end = min(end, arrive_before - _days(1))
+    return DateWindow(first.start, end) if end >= first.start else None
+
+
+def _onward_day_offset(max_layover: timedelta) -> int:
+    """The first flight can land the next day, and the wait can add more."""
+    return MAX_ARRIVAL_DAY_OFFSET + math.ceil(max_layover / timedelta(days=1))
+
+
+def fetch_windows(dates: DateMode, arrival_days: int = MAX_ARRIVAL_DAY_OFFSET) -> FetchWindows:
     """The smallest date ranges that contain every trip `compile_constraints` accepts.
+
+    `arrival_days` is the request's `arrival_day_offset`. The ranges are for each
+    journey's departure; `onward_window` gives the days for its second flight.
 
     Raises NoPossibleDatesError if the settings leave no possible dates.
     """
@@ -149,22 +179,22 @@ def fetch_windows(dates: DateMode) -> FetchWindows:
                 DateWindow.single(out_day), None if in_day is None else DateWindow.single(in_day)
             )
         case FlexibleDates():
-            return FetchWindows(dates.depart, _flexible_return_window(dates))
+            return FetchWindows(dates.depart, _flexible_return_window(dates, arrival_days))
         case BeThereOn():
-            return _be_there_on_windows(dates)
+            return _be_there_on_windows(dates, arrival_days)
 
 
-def _flexible_return_window(dates: FlexibleDates) -> DateWindow | None:
+def _flexible_return_window(dates: FlexibleDates, arrival_days: int) -> DateWindow | None:
     stay, return_window = dates.stay, dates.return_window
     if stay is None and return_window is None:
         return None  # one-way
     start = dates.depart.start
     end: date | None = None
     if stay is not None:
-        # nights = return date - arrival date, and arrival is 0..MAX_ARRIVAL_DAY_OFFSET
-        # days after departure.
+        # nights = return date - arrival date, and arrival is 0..arrival_days days
+        # after departure.
         start = dates.depart.start + _days(stay.min_nights)
-        end = dates.depart.end + _days(MAX_ARRIVAL_DAY_OFFSET + stay.max_nights)
+        end = dates.depart.end + _days(arrival_days + stay.max_nights)
     if return_window is not None:
         start = max(start, return_window.start)
         end = return_window.end if end is None else min(end, return_window.end)
@@ -173,13 +203,13 @@ def _flexible_return_window(dates: FlexibleDates) -> DateWindow | None:
     return _window(start, end, "return")
 
 
-def _be_there_on_windows(dates: BeThereOn) -> FetchWindows:
+def _be_there_on_windows(dates: BeThereOn, arrival_days: int) -> FetchWindows:
     target, stay = dates.target, dates.stay
     min_nights = max(stay.min_nights, BE_THERE_MIN_NIGHTS)
     # Arrival is on target-1 at the latest; with at most max_nights before a return on
     # target+1 at the earliest, arrival is on target+1-max_nights at the earliest.
-    # Departure can be up to MAX_ARRIVAL_DAY_OFFSET days before arrival.
-    out_start = target + _days(1 - stay.max_nights - MAX_ARRIVAL_DAY_OFFSET)
+    # Departure can be up to `arrival_days` days before arrival.
+    out_start = target + _days(1 - stay.max_nights - arrival_days)
     out_end = target - _days(1)
     # The return leaves after the target, and at most max_nights after the latest arrival.
     in_start = target + _days(1)
@@ -188,7 +218,7 @@ def _be_there_on_windows(dates: BeThereOn) -> FetchWindows:
         out_start = max(out_start, dates.depart.start)
         out_end = min(out_end, dates.depart.end)
         in_start = max(in_start, out_start + _days(min_nights))
-        in_end = min(in_end, out_end + _days(MAX_ARRIVAL_DAY_OFFSET + stay.max_nights))
+        in_end = min(in_end, out_end + _days(arrival_days + stay.max_nights))
     return FetchWindows(
         _window(out_start, out_end, "outbound"), _window(in_start, in_end, "return")
     )

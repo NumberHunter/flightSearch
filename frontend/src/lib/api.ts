@@ -3,11 +3,14 @@
 import type { components } from "./api-types";
 
 type Schemas = components["schemas"];
+export type Connection = Schemas["ConnectionOut"];
 export type Leg = Schemas["LegOut"];
 export type Money = Schemas["MoneyOut"];
 export type Place = Schemas["PlaceOut"];
 export type RefreshResult = Schemas["RefreshOut"];
-export type SearchRequest = Omit<Schemas["SearchIn"], "max_results">;
+export type SearchRequest = Omit<Schemas["SearchIn"], "max_results" | "connection"> & {
+  connection?: Schemas["ConnectionIn"];
+};
 export type SearchResult = Schemas["SearchOut"];
 export type Total = Schemas["TotalOut"];
 export type Trip = Schemas["TripOut"];

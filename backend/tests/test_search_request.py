@@ -259,13 +259,18 @@ def test_rejects_unsupported_max_stops(max_stops: int) -> None:
 
 
 def test_rejects_an_unrealistically_short_connection() -> None:
-    with pytest.raises(ValueError, match="min_connection"):
+    with pytest.raises(ValueError, match="at least 30 minutes"):
         request(min_connection=timedelta(minutes=20))
 
 
 def test_rejects_max_layover_not_longer_than_min_connection() -> None:
-    with pytest.raises(ValueError, match="max_layover"):
+    with pytest.raises(ValueError, match="longer than the shortest"):
         request(min_connection=timedelta(hours=4), max_layover=timedelta(hours=4))
+
+
+def test_rejects_a_connection_of_days() -> None:
+    with pytest.raises(ValueError, match="at most 48 hours"):
+        request(max_layover=timedelta(hours=49))
 
 
 def test_rejects_currencies_other_than_eur_for_now() -> None:

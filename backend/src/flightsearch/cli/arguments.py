@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from flightsearch.domain import (
     BeThereOn,
@@ -14,6 +14,7 @@ from flightsearch.domain import (
     StayRange,
 )
 
+_HOURS = re.compile(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)")
 _STAY = re.compile(r"(\d+)(?:-(\d+))?")
 
 
@@ -36,6 +37,14 @@ def parse_stay(text: str) -> StayRange:
     if match is None:
         raise ValueError(f"{text!r} isn't a number of nights like 3-7 or 5")
     return StayRange(int(match[1]), int(match[2] or match[1]))
+
+
+def parse_connection(text: str) -> tuple[timedelta, timedelta]:
+    """The shortest and longest wait between flights, in hours: 2-24, or 1.5-6."""
+    match = _HOURS.fullmatch(text)
+    if match is None:
+        raise ValueError(f"{text!r} isn't a range of hours like 2-24")
+    return timedelta(hours=float(match[1])), timedelta(hours=float(match[2]))
 
 
 def build_dates(

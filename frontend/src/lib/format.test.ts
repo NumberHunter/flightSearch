@@ -7,6 +7,7 @@ import {
   formatDay,
   formatDuration,
   formatPrice,
+  formatStops,
   formatTime,
   formatTotal,
   landsNextDay,
@@ -81,10 +82,19 @@ describe("airportChanges", () => {
   });
 });
 
+it("says which direction has a stop", () => {
+  const trip = (out: number, back: number | null) =>
+    ({ outbound: { stops: out }, inbound: back === null ? null : { stops: back } }) as Trip;
+  expect(formatStops(trip(0, 0))).toBe("direct");
+  expect(formatStops(trip(1, null))).toBe("1 stop");
+  expect(formatStops(trip(1, 0))).toBe("1 stop out, direct back");
+});
+
 it("tells apart no route, no dates and unchecked airlines", () => {
   const result = (routes: number, failed: boolean) =>
     ({ airlines: [{ routes: Array(routes).fill({}), failed }, { routes: [], failed: false }] }) as unknown as SearchResult;
-  expect(explainNoTrips(result(1, false))).toContain("none that fit these dates");
-  expect(explainNoTrips(result(0, false))).toContain("None of the airlines flies direct");
-  expect(explainNoTrips(result(0, true))).toContain("that could be checked");
+  expect(explainNoTrips(result(1, false), false)).toContain("none that fit these dates");
+  expect(explainNoTrips(result(0, false), false)).toContain("None of the airlines flies direct");
+  expect(explainNoTrips(result(0, false), true)).toContain("or connections fit");
+  expect(explainNoTrips(result(0, true), false)).toContain("that could be checked");
 });

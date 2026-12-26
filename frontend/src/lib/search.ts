@@ -18,6 +18,10 @@ export interface SearchForm {
   maxNights: string;
   oneWay: boolean; // flexible dates only
   sameAirports: boolean;
+  stops: boolean; // up to 1 stop each way; the next three only matter with it
+  minWait: string; // hours
+  maxWait: string;
+  overnight: boolean;
 }
 
 export type FormErrors = Partial<Record<keyof SearchForm, string>>;
@@ -34,6 +38,10 @@ export const EMPTY_FORM: SearchForm = {
   maxNights: "7",
   oneWay: false,
   sameAirports: false,
+  stops: false,
+  minWait: "2",
+  maxWait: "24",
+  overnight: true,
 };
 
 /** Only what the chosen tab uses, so the address stays short. */
@@ -55,6 +63,11 @@ export function toParams(form: SearchForm): URLSearchParams {
     params.set("max", form.maxNights);
   }
   if (form.sameAirports) params.set("same", "1");
+  if (form.stops) {
+    params.set("stops", "1");
+    params.set("wait", `${form.minWait}-${form.maxWait}`);
+    if (!form.overnight) params.set("overnight", "0");
+  }
   return params;
 }
 
@@ -64,6 +77,7 @@ export function fromParams(params: URLSearchParams): SearchForm | null {
   if (tab === undefined) return null;
   const text = (name: string) => params.get(name) ?? "";
   const list = (name: string) => text(name).split(",").filter(Boolean);
+  const [minWait, maxWait] = text("wait").split("-");
   return {
     tab,
     from: list("from"),
@@ -76,6 +90,10 @@ export function fromParams(params: URLSearchParams): SearchForm | null {
     maxNights: params.get("max") ?? EMPTY_FORM.maxNights,
     oneWay: tab === "flexible" && !params.has("min"),
     sameAirports: params.get("same") === "1",
+    stops: params.get("stops") === "1",
+    minWait: minWait || EMPTY_FORM.minWait,
+    maxWait: maxWait || EMPTY_FORM.maxWait,
+    overnight: params.get("overnight") !== "0",
   };
 }
 
@@ -106,6 +124,16 @@ export function findErrors(form: SearchForm): FormErrors {
       errors.maxNights = "A full day there needs at least 2 nights";
     }
   }
+  if (form.stops) {
+    if (!isHours(form.minWait) || Number(form.minWait) < 0.5) {
+      errors.minWait = "Enter hours, at least 0.5";
+    }
+    if (!isHours(form.maxWait) || Number(form.maxWait) > 48) {
+      errors.maxWait = "Enter hours, at most 48";
+    } else if (Number(form.maxWait) <= Number(form.minWait)) {
+      errors.maxWait = "This must be more than the shortest";
+    }
+  }
   return errors;
 }
 
@@ -115,6 +143,14 @@ export function toRequest(form: SearchForm): SearchRequest {
     destination: form.to,
     dates: toDates(form),
     same_airports: form.sameAirports,
+    max_stops: form.stops ? 1 : 0,
+    ...(form.stops && {
+      connection: {
+        min_hours: Number(form.minWait),
+        max_hours: Number(form.maxWait),
+        overnight: form.overnight,
+      },
+    }),
   };
 }
 
@@ -137,4 +173,5 @@ function toDates(form: SearchForm): SearchRequest["dates"] {
 const usesNights = (form: SearchForm) =>
   form.tab === "be_there_on" || (form.tab === "flexible" && !form.oneWay);
 
+const isHours = (text: string) => /^\d{1,2}(\.\d{1,2})?$/.test(text);
 const isNights = (text: string) => /^\d{1,3}$/.test(text);

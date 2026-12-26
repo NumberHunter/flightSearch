@@ -36,9 +36,9 @@ from flightsearch.search import (
     Orchestrator,
     PastDatesError,
     RefreshFailedError,
-    UnsupportedSearchError,
 )
 
+VIE = AIRPORTS.get("VIE")
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 RATES = ExchangeRates(date(2026, 12, 1), {"GBP": Decimal("0.80")})
 RESOLVER = LocationResolver(AIRPORTS, InMemoryAirportGroupRepository.load_default(AIRPORTS))
@@ -60,6 +60,117 @@ def orchestrator(
 
 
 ROUND_TRIP = FlexibleDates(DateWindow(d(5), d(7)), StayRange(3, 4))
+
+
+# --- With a stop ------------------------------------------------------------------------
+
+VIA_VIENNA = [
+    leg(SOF, VIE, "2026-12-05 08:00", "2026-12-05 09:20", "10.00"),
+    leg(VIE, BGY, "2026-12-05 13:00", "2026-12-05 16:00", "12.00"),
+]
+
+
+async def test_connects_flights_from_different_airlines() -> None:
+    ryanair = FakeAirline([VIA_VIENNA[0]])
+    wizz = FakeAirline([VIA_VIENNA[1], *daily(BGY, VIE, d(20), d(20))], provider=Provider.WIZZAIR)
+
+    result = await orchestrator(ryanair, wizz).search(request(ExactDates(d(5)), max_stops=1))
+
+    [trip] = result.trips
+    assert [flight.price for flight in trip.legs] == [flight.price for flight in VIA_VIENNA]
+    assert result.hubs == (VIE,)
+    assert result.routes == frozenset()  # nobody flies it direct
+
+
+async def test_stops_arent_looked_up_unless_asked_for() -> None:
+    airline = FakeAirline([*VIA_VIENNA, *daily(BGY, VIE, d(20), d(20))])
+
+    result = await orchestrator(airline).search(request(ExactDates(d(5))))
+
+    assert result.trips == ()
+    assert result.hubs == ()
+    assert airline.fare_calls == []
+
+
+async def test_fetches_the_days_each_connecting_flight_can_leave() -> None:
+    airline = FakeAirline(
+        [
+            *VIA_VIENNA,
+            *daily(BGY, VIE, d(20), d(20)),
+            *daily(VIE, SOF, d(20), d(20), "11:30", "15:00"),
+        ]
+    )
+
+    await orchestrator(airline).search(request(ExactDates(d(5), d(9)), max_stops=1))
+
+    assert sorted(airline.fare_calls) == [
+        ("BGY", "VIE", d(9), d(9)),
+        ("SOF", "VIE", d(5), d(5)),
+        ("VIE", "BGY", d(5), d(7)),
+        ("VIE", "SOF", d(9), d(11)),
+    ]
+
+
+async def test_only_connects_where_there_are_flights_on_the_dates() -> None:
+    bts = AIRPORTS.get("BTS")
+    summer = [  # on the route lists, but not flying on these dates
+        leg(SOF, bts, "2027-07-05 08:00", "2027-07-05 08:30"),
+        leg(BGY, bts, "2027-07-05 08:00", "2027-07-05 09:00"),
+    ]
+    back = daily(BGY, VIE, d(20), d(20))
+    # A second route at the far end, so the search starts from Sofia.
+    airline = FakeAirline([*VIA_VIENNA, *back, *summer])
+    other = FakeAirline(back, provider=Provider.WIZZAIR)
+
+    result = await orchestrator(airline, other).search(request(ExactDates(d(5)), max_stops=1))
+
+    assert result.hubs == (VIE,)
+    assert ("SOF", "BTS", d(5), d(5)) in airline.fare_calls
+    assert not any(call[:2] == ("BTS", "BGY") for call in airline.fare_calls)
+
+
+async def test_starts_from_the_end_with_fewer_routes() -> None:
+    bts = AIRPORTS.get("BTS")
+    airline = FakeAirline(
+        [
+            *VIA_VIENNA,
+            *daily(BGY, VIE, d(20), d(20)),
+            leg(SOF, bts, "2026-12-05 08:00", "2026-12-05 08:30"),
+        ]
+    )
+    twice = FakeAirline([VIA_VIENNA[0]], provider=Provider.WIZZAIR)
+
+    await orchestrator(airline, twice).search(request(ExactDates(d(5)), max_stops=1))
+
+    assert airline.fare_calls[0][:2] == ("VIE", "BGY")
+
+
+async def test_flights_without_a_price_arent_connected() -> None:
+    unpriced = leg(VIE, BGY, "2026-12-05 13:00", "2026-12-05 16:00", None)
+    airline = FakeAirline([VIA_VIENNA[0], unpriced, *daily(BGY, VIE, d(20), d(20))])
+
+    result = await orchestrator(airline).search(request(ExactDates(d(5)), max_stops=1))
+
+    assert result.hubs == (VIE,)
+    assert result.trips == ()
+
+
+async def test_be_there_on_with_a_stop_arrives_the_day_before() -> None:
+    airline = FakeAirline(
+        [
+            *VIA_VIENNA,
+            leg(BGY, VIE, "2026-12-07 08:00", "2026-12-07 09:00"),
+            leg(VIE, SOF, "2026-12-07 12:00", "2026-12-07 17:00"),
+        ]
+    )
+
+    result = await orchestrator(airline).search(
+        request(BeThereOn(d(6), StayRange(2, 3)), max_stops=1)
+    )
+
+    [trip] = result.trips
+    assert [journey.stops for journey in trip.journeys] == [1, 1]
+    assert ("VIE", "BGY", d(1), d(5)) in airline.fare_calls
 
 
 # --- Finding trips ---------------------------------------------------------------------
@@ -315,11 +426,6 @@ async def test_a_search_entirely_in_the_past_is_an_error(dates: ExactDates | BeT
     with pytest.raises(PastDatesError, match="2026-11-30"):
         await orchestrator(airline).search(request(dates))
     assert airline.fare_calls == []
-
-
-async def test_stops_arent_supported_yet() -> None:
-    with pytest.raises(UnsupportedSearchError, match="only direct flights"):
-        await orchestrator(FakeAirline()).search(request(ExactDates(d(5)), max_stops=1))
 
 
 async def test_impossible_requests_raise_before_any_lookup() -> None:

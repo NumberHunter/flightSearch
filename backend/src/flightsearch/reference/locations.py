@@ -50,6 +50,10 @@ class LocationResolver:
         self._airports = airports
         self._groups = groups
 
+    def find_airport(self, code: str) -> Airport | None:
+        """The airport with this code, or None if we don't know it."""
+        return self._airports.find(code)
+
     def resolve(self, specs: Iterable[LocationSpec]) -> frozenset[Airport]:
         """Every airport the specs cover, merged into one set.
 

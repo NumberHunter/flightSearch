@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from search_helpers import BGY, SOF, daily, request
@@ -18,6 +18,7 @@ from flightsearch.search import (
     compile_constraints,
     fetch_windows,
 )
+from flightsearch.search.constraints import arrival_day_offset, onward_window
 
 
 def d(day: int, month: int = 12) -> date:
@@ -176,3 +177,22 @@ def test_be_there_on_checks_arrival_not_departure() -> None:
     afternoon = Journey.of(daily(SOF, BGY, d(14), d(14), "13:35", "14:40")[0])
     assert not constraints.accepts_outbound(overnight)  # lands on the 15th
     assert constraints.accepts_outbound(afternoon)
+
+
+# --- With a stop -----------------------------------------------------------------------
+
+
+def test_a_journey_with_a_stop_can_arrive_days_later() -> None:
+    dates = FlexibleDates(window(d(1), d(5)), StayRange(3, 4))
+    assert arrival_day_offset(request(dates)) == 1
+    # Lands past midnight, waits up to a day, and the second flight lands past midnight.
+    offset = arrival_day_offset(request(dates, max_stops=1))
+    assert offset == 3
+    assert fetch_windows(dates, offset) == FetchWindows(window(d(1), d(5)), window(d(4), d(12)))
+
+
+def test_onward_flights_can_leave_after_the_window() -> None:
+    first = window(d(5), d(7))
+    assert onward_window(first, timedelta(hours=24)) == window(d(5), d(9))
+    assert onward_window(first, timedelta(hours=24), arrive_before=d(8)) == window(d(5), d(7))
+    assert onward_window(first, timedelta(hours=24), arrive_before=d(5)) is None

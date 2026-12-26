@@ -71,6 +71,7 @@ def build_trips(
             max_stops=request.max_stops,
             min_connection=request.min_connection,
             max_layover=request.max_layover,
+            allow_overnight=request.allow_overnight_connections,
         )
 
     outbound = [j for j in journeys(origins, destinations) if constraints.accepts_outbound(j)]

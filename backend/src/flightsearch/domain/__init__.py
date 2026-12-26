@@ -1,7 +1,7 @@
 """Domain model: pure data types and rules, with no I/O."""
 
 from flightsearch.domain.airport import Airport, AirportGroup, great_circle_km, normalize_iata
-from flightsearch.domain.journey import Journey
+from flightsearch.domain.journey import Connection, Journey
 from flightsearch.domain.leg import AIRLINE_NAMES, Leg, PriceConfidence, Provider
 from flightsearch.domain.money import (
     BASE_CURRENCY,
@@ -39,6 +39,7 @@ __all__ = [
     "AirportGroup",
     "AirportSpec",
     "BeThereOn",
+    "Connection",
     "CurrencyMismatchError",
     "DateMode",
     "DateWindow",

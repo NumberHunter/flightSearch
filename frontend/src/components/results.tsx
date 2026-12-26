@@ -8,9 +8,11 @@ interface Props {
   result: SearchResult | undefined;
   error: Error | null;
   searching: boolean;
+  /** Repeats the search with stops. Missing if it already had them. */
+  onAddStops: (() => void) | undefined;
 }
 
-export function Results({ result, error, searching }: Props) {
+export function Results({ result, error, searching, onAddStops }: Props) {
   return (
     <section aria-label="Results" className="mt-6">
       <p aria-live="polite" className="mb-3 text-sm text-muted empty:hidden">
@@ -21,12 +23,12 @@ export function Results({ result, error, searching }: Props) {
           {error.message}
         </p>
       )}
-      {result && !searching && !error && <Found result={result} />}
+      {result && !searching && !error && <Found result={result} onAddStops={onAddStops} />}
     </section>
   );
 }
 
-function Found({ result }: { result: SearchResult }) {
+function Found({ result, onAddStops }: { result: SearchResult; onAddStops: Props["onAddStops"] }) {
   const count = result.trips.length;
   const checked = result.airlines.filter((airline) => !airline.failed).map((a) => a.name);
   return (
@@ -42,7 +44,12 @@ function Found({ result }: { result: SearchResult }) {
           {warning}
         </p>
       ))}
-      {count === 0 && <p className="text-sm">{explainNoTrips(result)}</p>}
+      {count === 0 && <p className="text-sm">{explainNoTrips(result, onAddStops === undefined)}</p>}
+      {count === 0 && onAddStops && (
+        <button type="button" onClick={onAddStops} className="button mt-3">
+          Search with up to 1 stop
+        </button>
+      )}
       <ol className="grid gap-3">
         {result.trips.map((trip, index) => (
           <TripCard key={index} trip={trip} />

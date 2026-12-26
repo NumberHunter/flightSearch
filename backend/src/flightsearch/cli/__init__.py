@@ -11,10 +11,14 @@ import typer
 from pydantic import ValidationError
 
 from flightsearch.bootstrap import load_reference_data, open_orchestrator
-from flightsearch.cli.arguments import build_dates
+from flightsearch.cli.arguments import build_dates, parse_connection
 from flightsearch.cli.output import format_result
 from flightsearch.domain import SearchRequest
-from flightsearch.domain.search_request import DEFAULT_MAX_RESULTS, MAX_RESULTS_LIMIT
+from flightsearch.domain.search_request import (
+    DEFAULT_MAX_RESULTS,
+    MAX_RESULTS_LIMIT,
+    MAX_SUPPORTED_STOPS,
+)
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import UnknownAirportError, UnknownGroupError
 from flightsearch.search import AllAirlinesFailedError, SearchResult
@@ -49,6 +53,16 @@ def search(
     same_airports: Annotated[
         bool, typer.Option("--same-airports", help="Return between the same two airports.")
     ] = False,
+    stops: Annotated[
+        int,
+        typer.Option(min=0, max=MAX_SUPPORTED_STOPS, help="Most stops each way. 1 is slower."),
+    ] = 0,
+    connection: Annotated[
+        str, typer.Option(help="Shortest and longest wait at a stop, in hours.")
+    ] = "2-24",
+    overnight: Annotated[
+        bool, typer.Option(help="Allow waits between midnight and 05:00 at a stop.")
+    ] = True,
     results: Annotated[
         int, typer.Option(min=1, max=MAX_RESULTS_LIMIT, help="How many trips to show.")
     ] = DEFAULT_MAX_RESULTS,
@@ -57,15 +71,20 @@ def search(
         bool, typer.Option("--verbose", "-v", help="Show timings and each failed lookup.")
     ] = False,
 ) -> None:
-    """Search direct flights, cheapest first. Without --return or --stay it's one-way."""
+    """Search for trips, cheapest first. Without --return or --stay it's one-way."""
     _set_up_logging(verbose)
     settings = _load_settings()
     try:
         resolver = load_reference_data().resolver
+        min_connection, max_layover = parse_connection(connection)
         request = SearchRequest(
             origin=resolver.parse(origin),
             destination=resolver.parse(destination),
             dates=build_dates(depart, return_, stay, be_there),
+            max_stops=stops,
+            min_connection=min_connection,
+            max_layover=max_layover,
+            allow_overnight_connections=overnight,
             allow_different_return_airport=not same_airports,
             max_results=results,
         )

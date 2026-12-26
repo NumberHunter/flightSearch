@@ -17,13 +17,15 @@ def build_journeys(
     max_stops: int,
     min_connection: timedelta,
     max_layover: timedelta,
+    allow_overnight: bool = True,
 ) -> list[Journey]:
     """Every journey from one airport set to the other, with up to `max_stops` stops.
 
     Legs between other airports are ignored, so the caller can pass every leg it has.
     A 1-stop journey joins A->H and H->B legs when the layover at H is between
-    `min_connection` and `max_layover`. H must be outside both sets: a stop at another
-    departure airport or a destination airport isn't a connection the user asked for.
+    `min_connection` and `max_layover`, and not overnight unless `allow_overnight`. H must
+    be outside both sets: a stop at another departure airport or a destination airport
+    isn't a connection the user asked for.
     Connections can't change airport (BGY -> MXP) because `Journey` requires legs to meet.
     """
     legs = list(legs)
@@ -34,7 +36,11 @@ def build_journeys(
     ]
     if max_stops >= 1:
         journeys.extend(
-            _one_stop(legs, departure_airports, arrival_airports, min_connection, max_layover)
+            journey
+            for journey in _one_stop(
+                legs, departure_airports, arrival_airports, min_connection, max_layover
+            )
+            if allow_overnight or not journey.connections[0].is_overnight
         )
     return journeys
 

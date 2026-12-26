@@ -9,7 +9,13 @@ import pytest
 import respx
 
 from flightsearch.domain import Provider
-from flightsearch.providers import ProviderRequestError, ProviderResponseError, RateLimiter
+from flightsearch.providers import (
+    ProviderRequestError,
+    ProviderResponseError,
+    ProviderThrottledError,
+    ProviderUnavailableError,
+    RateLimiter,
+)
 from flightsearch.providers.http import ProviderHttpClient
 
 URL = "https://example.test/api"
@@ -58,6 +64,34 @@ async def test_decode_json_raises_on_a_body_that_is_not_json(
     respx_mock.get(URL).respond(text="<html>")
 
     with pytest.raises(ProviderResponseError, match="JSON"):
+        await http.get_json(URL)
+
+
+async def test_stops_asking_an_airline_that_keeps_failing(
+    http: ProviderHttpClient, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL).respond(503)
+    for _ in range(2):
+        with pytest.raises(ProviderUnavailableError, match="503"):
+            await http.get_json(URL)
+    with pytest.raises(ProviderThrottledError, match="No requests will be sent for 60 s"):
+        await http.get_json(URL)
+    sent = route.call_count
+
+    with pytest.raises(ProviderThrottledError, match="not sent"):
+        await http.get_json(URL)
+    assert route.call_count == sent
+
+
+async def test_an_answer_resets_the_failure_count(
+    http: ProviderHttpClient, respx_mock: respx.MockRouter
+) -> None:
+    route = respx_mock.get(URL)
+    for _ in range(3):
+        route.respond(503)
+        with pytest.raises(ProviderUnavailableError):
+            await http.get_json(URL)
+        route.respond(json={})
         await http.get_json(URL)
 
 

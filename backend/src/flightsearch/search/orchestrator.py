@@ -1,9 +1,11 @@
 """The orchestrator: runs a search from request to result (owner, 2026-12-25).
 
 1. Resolve the locations to airports, and the dates to the days to fetch.
-2. Ask each airline which of the possible routes it flies.
-3. Fetch fares for those routes, every airline at once.
-4. Give the flights and exchange rates to the itinerary builder.
+2. Ask each airline which routes it flies from both ends.
+3. Fetch fares for the direct routes, every airline at once.
+4. If the search allows a stop, choose where to connect and fetch those fares too; see
+   `_fetch_connecting`.
+5. Give the flights and exchange rates to the itinerary builder.
 
 It only knows the `RefreshableProvider` interface, not whether or how prices are saved.
 Everything runs in this process and the result comes back when every lookup has
@@ -29,6 +31,7 @@ from flightsearch.domain import (
     ExchangeRates,
     Journey,
     Leg,
+    PriceConfidence,
     Provider,
     SearchRequest,
     Trip,
@@ -37,7 +40,13 @@ from flightsearch.providers.base import ProviderError, RefreshableProvider
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import ExchangeRateError, LocationResolver
 from flightsearch.search.builder import build_trips
-from flightsearch.search.constraints import FetchWindows, fetch_windows
+from flightsearch.search.constraints import (
+    FetchWindows,
+    arrival_day_offset,
+    fetch_windows,
+    onward_window,
+)
+from flightsearch.search.hubs import MAX_HUBS, Link, choose_hubs
 from flightsearch.search.refresh import FlightRef, RefreshedTrip, refresh_flight
 
 logger = logging.getLogger(__name__)
@@ -62,11 +71,12 @@ class AirlineReport:
     """What one airline was asked, and how it went."""
 
     provider: Provider
-    routes: tuple[Route, ...]  # the routes it flies that this search could use
+    routes: tuple[Route, ...]  # its direct routes between the two ends
     lookups: int
     failed_lookups: int
     failed: bool  # nothing useful came back: no route list, or no fares for any route
     seconds: float
+    connecting_routes: tuple[Route, ...] = ()  # its routes to and from the hubs
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,15 +92,12 @@ class SearchResult:
     airlines: tuple[AirlineReport, ...]
     rates: ExchangeRates | None
     seconds: float
+    hubs: tuple[Airport, ...] = ()  # where connections were tried, best connected first
 
     @property
     def routes(self) -> frozenset[Route]:
-        """Every route checked. Empty when no airline flies between these places."""
+        """Every direct route checked. Empty when no airline flies direct."""
         return frozenset(route for report in self.airlines for route in report.routes)
-
-
-class UnsupportedSearchError(ValueError):
-    """A valid request for something that isn't built yet."""
 
 
 class PastDatesError(ValueError):
@@ -121,6 +128,8 @@ class _Plan:
     windows: FetchWindows
     be_there_on: date | None
     currency: str
+    max_stops: int
+    max_layover: timedelta
 
 
 @dataclass(slots=True)
@@ -128,13 +137,17 @@ class _AirlineRun:
     """One airline's progress through a search."""
 
     provider: RefreshableProvider
+    served: dict[Airport, list[Airport]] = field(default_factory=dict)  # from each end
     routes: list[Route] = field(default_factory=list)
+    connecting: list[Route] = field(default_factory=list)
     legs: list[Leg] = field(default_factory=list)
     lookups: int = 0
     routes_with_fares: int = 0  # fare lookups that worked, even if they found no flights
     errors: list[ProviderError] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    seconds: float = 0.0
+    seconds: float = 0.0  # time with lookups running, not counting waits for other airlines
+    _running: int = 0
+    _running_since: float = 0.0
 
     @property
     def name(self) -> str:
@@ -144,7 +157,7 @@ class _AirlineRun:
     def failed(self) -> bool:
         if not self.errors:
             return False
-        if self.routes:
+        if self.routes or self.connecting:
             return self.routes_with_fares == 0
         return len(self.errors) == self.lookups
 
@@ -159,10 +172,35 @@ class _AirlineRun:
             self.errors.append(exc)
             return None
 
+    async def timed(self, work: Awaitable[None]) -> None:
+        """Do some of this airline's work, adding its time. Overlapping work counts once."""
+        if self._running == 0:
+            self._running_since = time.perf_counter()
+        self._running += 1
+        try:
+            await work
+        finally:
+            self._running -= 1
+            if self._running == 0:
+                self.seconds += time.perf_counter() - self._running_since
+
+    def log(self) -> None:
+        logger.info(
+            "%s: %d direct and %d connecting routes, %d lookups (%d failed), %d flights in %.2f s",
+            self.name,
+            len(self.routes),
+            len(self.connecting),
+            self.lookups,
+            len(self.errors),
+            len(self.legs),
+            self.seconds,
+        )
+
     def report(self) -> AirlineReport:
         return AirlineReport(
             provider=self.provider.provider,
             routes=tuple(sorted(self.routes, key=str)),
+            connecting_routes=tuple(sorted(self.connecting, key=str)),
             lookups=self.lookups,
             failed_lookups=len(self.errors),
             failed=self.failed,
@@ -207,9 +245,9 @@ class Orchestrator:
     async def search(self, request: SearchRequest) -> SearchResult:
         """The cheapest trips for a request.
 
-        Raises a ValueError for a request that can't be searched: 1-stop trips
-        (UnsupportedSearchError), past dates (PastDatesError), dates that rule each other
-        out (NoPossibleDatesError) or overlapping locations (LocationOverlapError).
+        Raises a ValueError for a request that can't be searched: past dates
+        (PastDatesError), dates that rule each other out (NoPossibleDatesError) or
+        overlapping locations (LocationOverlapError).
         Unknown places raise UnknownAirportError or UnknownGroupError. If no airline
         could be checked, it raises AllAirlinesFailedError.
         """
@@ -218,8 +256,12 @@ class Orchestrator:
         runs = [_AirlineRun(provider) for provider in self._providers]
         async with asyncio.TaskGroup() as tasks:
             rates_task = tasks.create_task(self._rates())
+            await asyncio.gather(*(run.timed(self._find_routes(run, plan)) for run in runs))
             for run in runs:
-                tasks.create_task(_check_airline(run, plan))
+                tasks.create_task(run.timed(_fetch_direct(run, plan)))
+            hubs = await _fetch_connecting(runs, plan) if plan.max_stops > 0 else []
+        for run in runs:
+            run.log()
         rates = rates_task.result()
 
         reports = tuple(run.report() for run in runs)
@@ -245,7 +287,7 @@ class Orchestrator:
             len(legs),
             len(trips),
         )
-        return SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds)
+        return SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds, tuple(hubs))
 
     async def refresh(
         self,
@@ -291,12 +333,8 @@ class Orchestrator:
         raise ValueError(f"{AIRLINE_NAMES[flight.provider]} isn't one of the airlines in use")
 
     def _plan(self, request: SearchRequest) -> _Plan:
-        if request.max_stops > 0:
-            raise UnsupportedSearchError(
-                "Trips with stops aren't supported yet: only direct flights can be searched"
-            )
         places = self._resolver.resolve_request(request)
-        windows = fetch_windows(request.dates)
+        windows = fetch_windows(request.dates, arrival_day_offset(request))
         now = self._clock()
         outbound = _from_today(windows.outbound, places.origins, now)
         inbound = None
@@ -308,7 +346,22 @@ class Orchestrator:
             windows=FetchWindows(outbound, inbound),
             be_there_on=request.dates.target if isinstance(request.dates, BeThereOn) else None,
             currency=request.currency,
+            max_stops=request.max_stops,
+            max_layover=request.max_layover,
         )
+
+    async def _find_routes(self, run: _AirlineRun, plan: _Plan) -> None:
+        """Where the airline flies from each end, leaving out airports we don't know."""
+        ends = set(plan.origins)
+        if plan.windows.inbound is not None or plan.max_stops > 0:
+            ends |= plan.destinations
+        ordered = sorted(ends, key=lambda airport: airport.iata)
+        lists = await asyncio.gather(
+            *(run.attempt(run.provider.get_routes(airport)) for airport in ordered)
+        )
+        for airport, codes in zip(ordered, lists, strict=True):
+            found = (self._resolver.find_airport(code) for code in codes or ())
+            run.served[airport] = [other for other in found if other is not None]
 
     async def _rates(self) -> ExchangeRates | None:
         try:
@@ -331,12 +384,11 @@ def _from_today(window: DateWindow, departures: Iterable[Airport], now: datetime
 # --- One airline -----------------------------------------------------------------------
 
 
-async def _check_airline(run: _AirlineRun, plan: _Plan) -> None:
-    started = time.perf_counter()
-    outbound, inbound = await asyncio.gather(
-        _routes(run, plan.origins, plan.destinations),
-        _routes(run, plan.destinations if plan.windows.inbound else (), plan.origins),
-    )
+async def _fetch_direct(run: _AirlineRun, plan: _Plan) -> None:
+    outbound = _direct_routes(run, plan.origins, plan.destinations)
+    inbound: list[Route] = []
+    if plan.windows.inbound is not None:
+        inbound = _direct_routes(run, plan.destinations, plan.origins)
     run.routes = [*outbound, *inbound]
 
     async with asyncio.TaskGroup() as tasks:
@@ -344,34 +396,126 @@ async def _check_airline(run: _AirlineRun, plan: _Plan) -> None:
             tasks.create_task(_outbound_fares(run, route, plan))
         if plan.windows.inbound is not None:
             for route in inbound:
-                tasks.create_task(_fares(run, route, plan.windows.inbound, plan.currency))
-
-    run.seconds = time.perf_counter() - started
-    logger.info(
-        "%s: %d routes, %d lookups (%d failed), %d flights in %.2f s",
-        run.name,
-        len(run.routes),
-        run.lookups,
-        len(run.errors),
-        len(run.legs),
-        run.seconds,
-    )
+                tasks.create_task(_direct_fares(run, route, plan.windows.inbound, plan.currency))
 
 
-async def _routes(
+def _direct_routes(
     run: _AirlineRun, origins: Collection[Airport], destinations: Collection[Airport]
 ) -> list[Route]:
-    """The routes this airline flies from any of `origins` to any of `destinations`."""
-    ordered = sorted(origins, key=lambda airport: airport.iata)
-    served = await asyncio.gather(
-        *(run.attempt(run.provider.get_routes(origin)) for origin in ordered)
-    )
     return [
         Route(origin, destination)
-        for origin, codes in zip(ordered, served, strict=True)
-        for destination in destinations
-        if codes is not None and destination.iata in codes
+        for origin in origins
+        for destination in run.served[origin]
+        if destination in destinations
     ]
+
+
+async def _fetch_connecting(runs: Sequence[_AirlineRun], plan: _Plan) -> list[Airport]:
+    """Fetch fares by way of up to `MAX_HUBS` airports, and return those airports.
+
+    Route lists include seasonal routes, so on their own they'd fill a winter search with
+    summer airports. So one leg of the way out is fetched first, for every possible hub,
+    and only hubs with flights on these dates are considered. It's the leg at the end of
+    the trip with fewer routes, to keep the number of lookups down.
+    """
+    from_origins = _links(runs, plan.origins)
+    from_destinations = _links(runs, plan.destinations)
+    possible = set(choose_hubs(from_origins, from_destinations))
+
+    def size(links: list[Link]) -> int:
+        return sum(hub in possible for _, hub in links)
+
+    origins_first = size(from_origins) <= size(from_destinations)
+
+    def is_first(route: Route) -> bool:
+        if origins_first:
+            return route.origin in plan.origins
+        return route.destination in plan.destinations
+
+    await _fetch_hub_fares(runs, plan, possible, is_first)
+    flown: list[Link] = []
+    for run in runs:
+        flights = {(leg.origin, leg.destination) for leg in run.legs}
+        for route in run.connecting:
+            if (route.origin, route.destination) in flights:
+                ends = (route.origin, route.destination)
+                flown.append(ends if origins_first else (ends[1], ends[0]))
+    hubs = choose_hubs(
+        flown if origins_first else from_origins,
+        from_destinations if origins_first else flown,
+        max_hubs=MAX_HUBS,
+    )
+    unused = possible.difference(hubs)
+    for run in runs:
+        # In place, because direct fares may still be arriving in this list.
+        run.legs[:] = [leg for leg in run.legs if unused.isdisjoint((leg.origin, leg.destination))]
+    await _fetch_hub_fares(runs, plan, hubs, lambda route: not is_first(route))
+    return hubs
+
+
+def _links(runs: Iterable[_AirlineRun], ends: Collection[Airport]) -> list[Link]:
+    """Every airline's routes together, since a journey can change airline at the stop."""
+    return [
+        (end, other)
+        for run in runs
+        for end, served in run.served.items()
+        if end in ends
+        for other in served
+    ]
+
+
+async def _fetch_hub_fares(
+    runs: Iterable[_AirlineRun],
+    plan: _Plan,
+    hubs: Collection[Airport],
+    wanted: Callable[[Route], bool],
+) -> None:
+    async def fetch(run: _AirlineRun) -> None:
+        routes = [entry for entry in _connecting_routes(run, plan, hubs) if wanted(entry[0])]
+        run.connecting += [route for route, _ in routes]
+        await asyncio.gather(
+            *(_connecting_fares(run, route, window, plan.currency) for route, window in routes)
+        )
+
+    await asyncio.gather(*(run.timed(fetch(run)) for run in runs))
+
+
+def _connecting_routes(
+    run: _AirlineRun, plan: _Plan, hubs: Collection[Airport]
+) -> list[tuple[Route, DateWindow]]:
+    """The airline's routes to and from the hubs, with the days to fetch for each.
+
+    Every route is taken to run both ways, so the hubs' own route lists, one more request
+    each, aren't needed. If one doesn't, its fares come back empty.
+    """
+    links = [link for link in _links([run], plan.origins | plan.destinations) if link[1] in hubs]
+    directions = [(plan.origins, plan.windows.outbound, plan.be_there_on)]
+    if plan.windows.inbound is not None:
+        directions.append((plan.destinations, plan.windows.inbound, None))
+
+    routes: list[tuple[Route, DateWindow]] = []
+    for departures, window, arrive_before in directions:
+        onward = onward_window(window, plan.max_layover, arrive_before=arrive_before)
+        if onward is None:
+            continue
+        for end, hub in links:
+            if end in departures:
+                routes.append((Route(end, hub), window))
+            else:
+                routes.append((Route(hub, end), onward))
+    return routes
+
+
+async def _connecting_fares(
+    run: _AirlineRun, route: Route, window: DateWindow, currency: str
+) -> None:
+    """Only flights with a known price are connected, so every total is a real one."""
+    legs = await _fares(run, route, window, currency)
+    run.legs += [leg for leg in legs if leg.price_confidence is PriceConfidence.EXACT]
+
+
+async def _direct_fares(run: _AirlineRun, route: Route, window: DateWindow, currency: str) -> None:
+    run.legs += await _fares(run, route, window, currency)
 
 
 async def _fares(run: _AirlineRun, route: Route, window: DateWindow, currency: str) -> list[Leg]:
@@ -383,7 +527,6 @@ async def _fares(run: _AirlineRun, route: Route, window: DateWindow, currency: s
     if legs is None:
         return []
     run.routes_with_fares += 1
-    run.legs += legs
     return legs
 
 
@@ -394,6 +537,7 @@ async def _outbound_fares(run: _AirlineRun, route: Route, plan: _Plan) -> None:
     the day's other flights may still work, but their prices are usually unknown.
     """
     fares = await _fares(run, route, plan.windows.outbound, plan.currency)
+    run.legs += fares
     target = plan.be_there_on
     if target is None:
         return

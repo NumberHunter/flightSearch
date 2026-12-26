@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -248,6 +248,40 @@ def test_one_stop_respects_the_maximum_layover() -> None:
         request=request(ExactDates(d(10)), max_stops=1, max_layover=timedelta(hours=6)),
     )
     assert trips == []
+
+
+@pytest.mark.parametrize(
+    ("departs", "lands", "leaves", "overnight"),
+    [
+        ("2026-12-10 17:00", "2026-12-10 20:00", "2026-12-10 23:30", False),
+        ("2026-12-10 17:00", "2026-12-10 21:30", "2026-12-11 09:00", True),
+        ("2026-12-10 01:00", "2026-12-10 04:30", "2026-12-10 07:00", True),
+        ("2026-12-10 01:00", "2026-12-10 05:00", "2026-12-10 08:00", False),
+    ],
+)
+def test_overnight_connections_can_be_left_out(
+    departs: str, lands: str, leaves: str, overnight: bool
+) -> None:
+    legs = [
+        leg(SOF, STN, departs, lands),
+        leg(STN, BGY, leaves, f"{datetime.fromisoformat(leaves) + timedelta(hours=3)}"),
+    ]
+
+    def search(allowed: bool) -> list[Trip]:
+        return build_trips(
+            legs,
+            origins=SOFIA,
+            destinations=MILAN,
+            request=request(
+                ExactDates(d(10)),
+                max_stops=1,
+                allow_overnight_connections=allowed,
+            ),
+        )
+
+    [trip] = search(allowed=True)
+    assert trip.outbound.connections[0].is_overnight is overnight
+    assert len(search(allowed=False)) == (0 if overnight else 1)
 
 
 def test_no_connections_when_max_stops_is_zero() -> None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 from redis.exceptions import RedisError
 
 from flightsearch.cache.base import CacheUnavailableError
@@ -18,6 +18,10 @@ from flightsearch.cache.base import CacheUnavailableError
 DEFAULT_REDIS_URL = "redis://localhost:6380/0"
 # Short timeouts: when Redis isn't running, search should notice quickly and carry on.
 DEFAULT_TIMEOUT_SECONDS = 0.5
+# A search with stops makes hundreds of lookups at once. They take turns on a few
+# connections; the client's default pool refuses the 101st instead.
+MAX_CONNECTIONS = 20
+MAX_WAIT_SECONDS = 30
 
 
 class RedisCache:
@@ -30,8 +34,14 @@ class RedisCache:
     def from_url(
         cls, url: str = DEFAULT_REDIS_URL, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
     ) -> RedisCache:
-        client = Redis.from_url(url, socket_connect_timeout=timeout, socket_timeout=timeout)
-        return cls(client)
+        pool = BlockingConnectionPool.from_url(
+            url,
+            max_connections=MAX_CONNECTIONS,
+            timeout=MAX_WAIT_SECONDS,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
+        )
+        return cls(Redis.from_pool(pool))
 
     async def get_many(self, keys: Sequence[str]) -> list[bytes | None]:
         if not keys:

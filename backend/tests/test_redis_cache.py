@@ -1,8 +1,10 @@
+import asyncio
+import threading
 from collections.abc import AsyncIterator
 from datetime import timedelta
 
 import pytest
-from fakeredis import FakeAsyncRedis
+from fakeredis import FakeAsyncRedis, TcpFakeServer
 
 from flightsearch.cache import CacheUnavailableError, RedisCache
 
@@ -58,3 +60,17 @@ async def test_an_unreachable_server_is_unavailable() -> None:
     with pytest.raises(CacheUnavailableError):
         await cache.set_many({"a": (b"1", timedelta(minutes=1))})
     await cache.aclose()
+
+
+async def test_many_lookups_at_once_take_turns() -> None:
+    """A search with stops makes hundreds, and the client's default pool refuses the 101st."""
+    server = TcpFakeServer(("127.0.0.1", 0), server_type="redis")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cache = RedisCache.from_url(f"redis://127.0.0.1:{server.server_address[1]}/0", timeout=10)
+    try:
+        values = await asyncio.gather(*(cache.get_many([f"key{n}"]) for n in range(300)))
+        assert values == [[None]] * 300
+    finally:
+        await cache.aclose()
+        server.shutdown()
+        server.server_close()

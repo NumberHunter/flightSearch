@@ -16,6 +16,7 @@ from flightsearch.domain import (
     Airport,
     AirportGroup,
     BeThereOn,
+    Connection,
     DateWindow,
     ExactDates,
     ExchangeRates,
@@ -29,7 +30,13 @@ from flightsearch.domain import (
     StayRange,
     Trip,
 )
-from flightsearch.domain.search_request import DEFAULT_MAX_RESULTS, MAX_RESULTS_LIMIT
+from flightsearch.domain.search_request import (
+    DEFAULT_MAX_LAYOVER,
+    DEFAULT_MAX_RESULTS,
+    DEFAULT_MIN_CONNECTION,
+    MAX_RESULTS_LIMIT,
+    MAX_SUPPORTED_STOPS,
+)
 from flightsearch.reference import AirportRepository, LocationResolver
 from flightsearch.search import (
     AirlineReport,
@@ -43,6 +50,8 @@ from flightsearch.search import (
 # Airlines sell about a year ahead. A mistyped year shouldn't send hundreds of requests.
 MAX_WINDOW_DAYS = 366
 MAX_NIGHTS = 365
+
+_HOUR = timedelta(hours=1)
 
 # --- Requests --------------------------------------------------------------------------
 
@@ -117,6 +126,15 @@ class BeThereOnIn(_In):
         )
 
 
+class ConnectionIn(_In):
+    """Which waits between two flights to allow. Overnight means any time between
+    midnight and 05:00."""
+
+    min_hours: Annotated[float, Field(ge=0, le=100)] = DEFAULT_MIN_CONNECTION / _HOUR
+    max_hours: Annotated[float, Field(ge=0, le=100)] = DEFAULT_MAX_LAYOVER / _HOUR
+    overnight: bool = True
+
+
 class SearchIn(_In):
     """Places are airport codes (SOF), group codes (LON) or distances (VAR+150km)."""
 
@@ -124,6 +142,8 @@ class SearchIn(_In):
     destination: Annotated[list[str], Field(min_length=1, examples=[["LON"]])]
     dates: Annotated[ExactDatesIn | FlexibleDatesIn | BeThereOnIn, Field(discriminator="type")]
     same_airports: bool = False
+    max_stops: Annotated[int, Field(ge=0, le=MAX_SUPPORTED_STOPS)] = 0
+    connection: ConnectionIn = ConnectionIn()
     max_results: Annotated[int, Field(ge=1, le=MAX_RESULTS_LIMIT)] = DEFAULT_MAX_RESULTS
 
     def to_domain(self, resolver: LocationResolver) -> SearchRequest:
@@ -132,6 +152,10 @@ class SearchIn(_In):
             destination=resolver.parse(",".join(self.destination)),
             dates=self.dates.to_domain(),
             allow_different_return_airport=not self.same_airports,
+            max_stops=self.max_stops,
+            min_connection=timedelta(hours=self.connection.min_hours),
+            max_layover=timedelta(hours=self.connection.max_hours),
+            allow_overnight_connections=self.connection.overnight,
             max_results=self.max_results,
         )
 
@@ -231,8 +255,25 @@ class LegOut(BaseModel):
         )
 
 
+class ConnectionOut(BaseModel):
+    airport: str
+    duration_minutes: int
+    overnight: bool
+
+    @classmethod
+    def of(cls, connection: Connection) -> Self:
+        return cls(
+            airport=connection.airport.iata,
+            duration_minutes=_minutes(connection.duration),
+            overnight=connection.is_overnight,
+        )
+
+
 class JourneyOut(BaseModel):
+    """`connections` are the waits between legs. Each leg is a separate ticket."""
+
     legs: list[LegOut]
+    connections: list[ConnectionOut]
     duration_minutes: int
     stops: int
 
@@ -240,6 +281,7 @@ class JourneyOut(BaseModel):
     def of(cls, journey: Journey) -> Self:
         return cls(
             legs=[LegOut.of(leg) for leg in journey.legs],
+            connections=[ConnectionOut.of(stop) for stop in journey.connections],
             duration_minutes=_minutes(journey.duration),
             stops=journey.stops,
         )
@@ -288,11 +330,13 @@ class AirlineOut(BaseModel):
 
 
 class SearchOut(BaseModel):
-    """`airlines` explains an empty result: no routes means nobody flies there direct."""
+    """`airlines` explains an empty result: no routes means nobody flies there direct.
+    `connection_airports` are where stops were tried."""
 
     trips: list[TripOut]
     warnings: list[str]
     airlines: list[AirlineOut]
+    connection_airports: list[str]
     seconds: float
 
     @classmethod
@@ -301,6 +345,7 @@ class SearchOut(BaseModel):
             trips=[TripOut.of(trip, result.rates) for trip in result.trips],
             warnings=list(result.warnings),
             airlines=[AirlineOut.of(report) for report in result.airlines],
+            connection_airports=[hub.iata for hub in result.hubs],
             seconds=round(result.seconds, 3),
         )
 

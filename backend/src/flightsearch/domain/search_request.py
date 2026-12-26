@@ -232,12 +232,13 @@ DateMode = ExactDates | FlexibleDates | BeThereOn
 
 # --- The request -----------------------------------------------------------------------
 
-# Raise once hub selection and the lookup budget can handle more connections.
+# Two stops would need hub-to-hub routes, and far more lookups.
 MAX_SUPPORTED_STOPS = 1
 
 DEFAULT_MIN_CONNECTION = timedelta(hours=2)
 SHORTEST_ALLOWED_CONNECTION = timedelta(minutes=30)
 DEFAULT_MAX_LAYOVER = timedelta(hours=24)
+LONGEST_ALLOWED_LAYOVER = timedelta(hours=48)
 
 
 DEFAULT_MAX_RESULTS = 30
@@ -254,6 +255,7 @@ class SearchRequest:
     max_stops: int = 0
     min_connection: timedelta = DEFAULT_MIN_CONNECTION
     max_layover: timedelta = DEFAULT_MAX_LAYOVER
+    allow_overnight_connections: bool = True
     allow_different_return_airport: bool = True
     currency: str = BASE_CURRENCY
     max_results: int = DEFAULT_MAX_RESULTS
@@ -271,15 +273,11 @@ class SearchRequest:
                 f"max_stops must be between 0 and {MAX_SUPPORTED_STOPS}, got {self.max_stops}"
             )
         if self.min_connection < SHORTEST_ALLOWED_CONNECTION:
-            raise ValueError(
-                f"min_connection must be at least {SHORTEST_ALLOWED_CONNECTION}, "
-                f"got {self.min_connection}"
-            )
+            raise ValueError("The shortest connection must be at least 30 minutes")
+        if self.max_layover > LONGEST_ALLOWED_LAYOVER:
+            raise ValueError("The longest connection can be at most 48 hours")
         if self.max_layover <= self.min_connection:
-            raise ValueError(
-                f"max_layover ({self.max_layover}) must be longer than "
-                f"min_connection ({self.min_connection})"
-            )
+            raise ValueError("The longest connection must be longer than the shortest")
         if self.currency != BASE_CURRENCY:
             raise ValueError(f"Only {BASE_CURRENCY} is supported for now, got {self.currency!r}")
         if not 1 <= self.max_results <= MAX_RESULTS_LIMIT:

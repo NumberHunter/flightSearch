@@ -9,7 +9,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 
-from flightsearch.domain import AIRLINE_NAMES, ExchangeRates, Leg, PriceConfidence, Trip
+from flightsearch.domain import (
+    AIRLINE_NAMES,
+    Connection,
+    ExchangeRates,
+    Leg,
+    PriceConfidence,
+    Trip,
+)
 from flightsearch.search import SearchResult, trip_total
 
 
@@ -24,6 +31,11 @@ def format_result(result: SearchResult, *, now: datetime, links: bool = True) ->
     if any(trip_total(trip, result.rates).is_estimate for trip in result.trips):
         lines.append("\"About\" totals use today's exchange rates; your card's rate will differ.")
     if result.trips:
+        if any(journey.is_self_transfer for trip in result.trips for journey in trip.journeys):
+            lines.append(
+                "Stops are separate tickets: if you miss the next flight, neither airline has "
+                "to help. Collect your bags and check in again."
+            )
         lines.append("Prices are base fares for one adult. Bags and seats cost extra.")
     return "\n".join(lines)
 
@@ -34,14 +46,26 @@ def _trip_lines(
     parts = [format_total(trip, rates)]
     if trip.nights is not None:
         parts.append(f"{trip.nights} night{'' if trip.nights == 1 else 's'}")
+    stops = [journey.stops for journey in trip.journeys]
+    if any(stops):
+        parts.append(" / ".join("1 stop" if count else "direct" for count in stops))
     oldest = min(leg.fetched_at for leg in trip.legs)
     parts.append(f"checked {format_age(now - oldest)}")
     yield f"{number}. {', '.join(parts)}"
     for label, journey in zip(("Out ", "Back"), trip.journeys, strict=False):
-        for leg in journey.legs:
-            yield f"   {label}  {_format_leg(leg)}"
+        for index, leg in enumerate(journey.legs):
+            if index > 0:
+                yield f"         {_format_connection(journey.connections[index - 1])}"
+            yield f"   {label if index == 0 else '    '}  {_format_leg(leg)}"
             if links and leg.booking_url is not None:
                 yield f"         {leg.booking_url}"
+
+
+def _format_connection(connection: Connection) -> str:
+    minutes = int(connection.duration.total_seconds() // 60)
+    wait = f"{minutes // 60} h {minutes % 60:02} min"
+    night = ", overnight" if connection.is_overnight else ""
+    return f"wait {wait} in {connection.airport.iata}{night}"
 
 
 def _format_leg(leg: Leg) -> str:
@@ -78,6 +102,8 @@ def format_age(age: timedelta) -> str:
 
 
 def _nothing_found(result: SearchResult) -> str:
+    if any(report.connecting_routes for report in result.airlines):
+        return "No trips found: no direct flights or connections fit this search."
     if result.routes:
         return "No trips found: there are direct flights, but none that fit these dates."
     if any(report.failed for report in result.airlines):
@@ -88,7 +114,7 @@ def _nothing_found(result: SearchResult) -> str:
 def _checked(result: SearchResult) -> str:
     airlines = []
     for report in result.airlines:
-        count = len(report.routes)
+        count = len(report.routes) + len(report.connecting_routes)
         status = "failed" if report.failed else f"{count} route{'' if count == 1 else 's'}"
         airlines.append(f"{AIRLINE_NAMES[report.provider]} ({status})")
     return f"Checked {', '.join(airlines)} in {result.seconds:.1f} s."

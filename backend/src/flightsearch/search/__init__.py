@@ -8,6 +8,7 @@ from flightsearch.search.constraints import (
     compile_constraints,
     fetch_windows,
 )
+from flightsearch.search.hubs import choose_hubs
 from flightsearch.search.journeys import build_journeys
 from flightsearch.search.orchestrator import (
     AirlineReport,
@@ -17,7 +18,6 @@ from flightsearch.search.orchestrator import (
     RefreshFailedError,
     Route,
     SearchResult,
-    UnsupportedSearchError,
 )
 from flightsearch.search.refresh import FlightRef, RefreshedTrip
 from flightsearch.search.totals import TripTotal, trip_total
@@ -36,9 +36,9 @@ __all__ = [
     "Route",
     "SearchResult",
     "TripTotal",
-    "UnsupportedSearchError",
     "build_journeys",
     "build_trips",
+    "choose_hubs",
     "compile_constraints",
     "fetch_windows",
     "rank_key",
