@@ -478,7 +478,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
-            /** @description The airlines couldn't be checked */
+            /** @description The airlines couldn't be checked, or too many searches */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -520,7 +520,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
-            /** @description The airlines couldn't be checked */
+            /** @description The airlines couldn't be checked, or too many searches */
             503: {
                 headers: {
                     [name: string]: unknown;

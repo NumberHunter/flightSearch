@@ -102,8 +102,12 @@ def search(
 @app.command()
 def serve(
     port: Annotated[int, typer.Option(min=1, max=65535, help="Which port to listen on.")] = 8000,
+    host: Annotated[
+        str,
+        typer.Option(help="Which address to listen on. The API has no login: keep it private."),
+    ] = "127.0.0.1",
 ) -> None:
-    """Start the API on this computer only. Try it at http://127.0.0.1:8000/docs."""
+    """Start the API, by default for this computer only. Try it at http://127.0.0.1:8000/docs."""
     settings = _load_settings()
     _set_up_logging(verbose=True)
     # Imported here so searches don't wait for the web framework to load.
@@ -111,8 +115,7 @@ def serve(
 
     from flightsearch.api import create_app
 
-    # 127.0.0.1 only: there's no login yet (owner, 2026-12-25).
-    uvicorn.run(create_app(partial(open_orchestrator, settings)), host="127.0.0.1", port=port)
+    uvicorn.run(create_app(partial(open_orchestrator, settings)), host=host, port=port)
 
 
 def _load_settings() -> Settings:

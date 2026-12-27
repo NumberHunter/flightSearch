@@ -18,6 +18,7 @@ from flightsearch.search.orchestrator import (
     RefreshFailedError,
     Route,
     SearchResult,
+    TooManySearchesError,
 )
 from flightsearch.search.refresh import FlightRef, RefreshedTrip
 from flightsearch.search.totals import TripTotal, trip_total
@@ -35,6 +36,7 @@ __all__ = [
     "RefreshedTrip",
     "Route",
     "SearchResult",
+    "TooManySearchesError",
     "TripTotal",
     "build_journeys",
     "build_trips",

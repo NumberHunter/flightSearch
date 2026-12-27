@@ -1,7 +1,8 @@
 """The HTTP API: `flightsearch serve`, then http://127.0.0.1:8000/docs to try it.
 
-Local use only for now: it has no login, and every search can send requests to the
-airlines. Access control comes before any deployment (owner, 2026-12-25).
+It has no login, and every search can send requests to the airlines, so never make it
+public. When deployed, only the web page can reach it, and the page asks for the secret link
+(`frontend/src/proxy.ts`).
 """
 
 from __future__ import annotations
@@ -25,11 +26,19 @@ from flightsearch.api.schemas import (
 )
 from flightsearch.bootstrap import load_reference_data
 from flightsearch.reference import UnknownAirportError, UnknownGroupError
-from flightsearch.search import AllAirlinesFailedError, Orchestrator, RefreshFailedError
+from flightsearch.search import (
+    AllAirlinesFailedError,
+    Orchestrator,
+    RefreshFailedError,
+    TooManySearchesError,
+)
 
 _ERRORS: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorOut, "description": "The request can't be searched"},
-    503: {"model": ErrorOut, "description": "The airlines couldn't be checked"},
+    503: {
+        "model": ErrorOut,
+        "description": "The airlines couldn't be checked, or too many searches",
+    },
 }
 
 
@@ -118,5 +127,6 @@ def _add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AllAirlinesFailedError)
     @app.exception_handler(RefreshFailedError)
-    async def airlines_failed(request: Request, exc: Exception) -> JSONResponse:
+    @app.exception_handler(TooManySearchesError)
+    async def unavailable(request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)

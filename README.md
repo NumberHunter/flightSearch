@@ -49,7 +49,7 @@ From the `backend` folder:
 uv run flightsearch serve
 ```
 
-Then open http://127.0.0.1:8000/docs to try it in the browser. It only accepts connections from your own computer, because it has no login yet.
+Then open http://127.0.0.1:8000/docs to try it in the browser. It only accepts connections from your own computer, because it has no login.
 
 | Address | What it does |
 |---|---|
@@ -58,8 +58,41 @@ Then open http://127.0.0.1:8000/docs to try it in the browser. It only accepts c
 | `GET /places` | Lists the airports and groups you can search |
 | `GET /health` | Confirms that the API is running |
 
+## Putting it online
+
+The app runs as three parts: the web page, the API and Redis. Only the page is public, and it answers "Not found" to anyone who hasn't opened its secret link, `https://your-address/enter/your-key`. Anyone with the link can get in, so share it carefully.
+
+To try that setup on your own computer, run this in the `infra` folder and open http://localhost:3000/enter/local-test-key-only:
+
+```
+docker compose --profile app up --build
+```
+
+### On Railway
+
+1. Create a project and add a **Redis** database.
+2. Add this GitHub repository as a service. Name it `api`, set its root directory to `/backend`, and add these variables. Don't give it a public address.
+
+   | Variable | Value |
+   |---|---|
+   | `REDIS_URL` | `${{Redis.REDIS_URL}}` |
+   | `WIZZAIR_API_VERSION` | the current version; see `backend/.env.example` |
+
+3. Add the repository again. Name it `web`, set its root directory to `/frontend`, and add these variables. Then generate a public address for it, on port 3000.
+
+   | Variable | Value |
+   |---|---|
+   | `API_URL` | `http://api.railway.internal:8000` |
+   | `ACCESS_KEY` | a long random text, at least 16 letters and digits |
+   | `PORT` | `3000` |
+
+4. Set all three services to the same region, and keep `api` at one replica: the limits on requests to the airlines only hold within one process.
+5. Turn on **Wait for CI** for `api` and `web`, so a push is only deployed once its tests pass.
+
+To replace the secret link, change `ACCESS_KEY`. The old link and everyone who used it stop working. If Wizz Air stops working, update `WIZZAIR_API_VERSION`.
+
 ## Current limits
 
-A stop means two separate tickets: if you miss the second flight, neither airline has to help. Searches with a stop try at most 20 connection airports and only each airline's cheapest flight of the day, so they can miss some trips. A new one can take 20 seconds or more; repeating it is much faster.
+A stop means two separate tickets: if you miss the second flight, neither airline has to help. Searches with a stop try at most 20 connection airports and only each airline's cheapest flight of the day, so they can miss some trips. A new one can take 20 seconds or more; repeating it is much faster. They run one at a time, so another person's search can make yours wait.
 
 If Wizz Air stops working, its API version has probably changed: see `backend/.env.example`.

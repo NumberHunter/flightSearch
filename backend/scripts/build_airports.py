@@ -40,7 +40,7 @@ TYPE_RANK = {"large_airport": 3, "medium_airport": 2, "small_airport": 1}
 # BEM is Beni Mellal, Morocco (Africa/Casablanca); Ryanair says Africa/Bangui.
 KNOWN_RYANAIR_TZ_ERRORS = {"BEM"}
 
-OUTPUT_COLUMNS =["iata", "name", "city", "country_code", "latitude", "longitude", "timezone"]
+OUTPUT_COLUMNS = ["iata", "name", "city", "country_code", "latitude", "longitude", "timezone"]
 
 
 @dataclass(frozen=True)

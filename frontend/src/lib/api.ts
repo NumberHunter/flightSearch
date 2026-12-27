@@ -15,7 +15,10 @@ export type SearchResult = Schemas["SearchOut"];
 export type Total = Schemas["TotalOut"];
 export type Trip = Schemas["TripOut"];
 
-const UNREACHABLE = "The search service isn't answering. Start it with: flightsearch serve";
+const UNREACHABLE =
+  process.env.NODE_ENV === "development"
+    ? "The search service isn't answering. Start it with: flightsearch serve"
+    : "The search service isn't answering. Try again in a minute.";
 
 export const fetchPlaces = (signal?: AbortSignal) => call<Place[]>("/places", { signal });
 

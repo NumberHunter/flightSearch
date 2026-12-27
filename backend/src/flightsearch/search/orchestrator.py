@@ -51,6 +51,11 @@ from flightsearch.search.refresh import FlightRef, RefreshedTrip, refresh_flight
 
 logger = logging.getLogger(__name__)
 
+# A search with stops makes hundreds of lookups, so they run one at a time (owner,
+# 2026-12-27). At most this many run or wait: a longer queue would outlast the web page's
+# 5-minute limit, and its searches would still run with nobody waiting for them.
+MAX_SEARCHES_WITH_STOPS = 5
+
 
 # --- What a search returns -------------------------------------------------------------
 
@@ -221,6 +226,10 @@ class _AirlineRun:
         return [f"{problem} ({self.errors[0]}).", *self.warnings]
 
 
+class TooManySearchesError(Exception):
+    """Too many searches with stops are already waiting their turn."""
+
+
 class Orchestrator:
     """Runs searches over the given airlines. It doesn't own them: close them yourself.
 
@@ -241,6 +250,8 @@ class Orchestrator:
         self._resolver = resolver
         self._load_rates = load_rates
         self._clock = clock
+        self._stops_turn = asyncio.Lock()
+        self._searches_with_stops = 0  # running and waiting
 
     async def search(self, request: SearchRequest) -> SearchResult:
         """The cheapest trips for a request.
@@ -250,9 +261,26 @@ class Orchestrator:
         overlapping locations (LocationOverlapError).
         Unknown places raise UnknownAirportError or UnknownGroupError. If no airline
         could be checked, it raises AllAirlinesFailedError.
+
+        Searches with stops take turns; TooManySearchesError means the queue is full.
         """
-        started = time.perf_counter()
         plan = self._plan(request)
+        if plan.max_stops == 0:
+            return await self._run(request, plan)
+        if self._searches_with_stops >= MAX_SEARCHES_WITH_STOPS:
+            raise TooManySearchesError(
+                "Too many searches with stops are running. Try again in a minute, "
+                "or search direct flights only."
+            )
+        self._searches_with_stops += 1
+        try:
+            async with self._stops_turn:
+                return await self._run(request, plan)
+        finally:
+            self._searches_with_stops -= 1
+
+    async def _run(self, request: SearchRequest, plan: _Plan) -> SearchResult:
+        started = time.perf_counter()
         runs = [_AirlineRun(provider) for provider in self._providers]
         async with asyncio.TaskGroup() as tasks:
             rates_task = tasks.create_task(self._rates())

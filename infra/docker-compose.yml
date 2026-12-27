@@ -1,4 +1,6 @@
-# Local backing services. Start with `docker compose up -d` from this folder.
+# `docker compose up -d` from this folder starts only Redis, for working on the app.
+# `docker compose --profile app up --build` runs the whole app the way it's deployed. Then
+# open http://localhost:3000/enter/local-test-key-only
 # Redis is the price cache (owner, 2026-12-11); the named volume keeps it across restarts.
 services:
   redis:
@@ -8,6 +10,27 @@ services:
     volumes:
       - redis-data:/data
     restart: unless-stopped
+
+  # No ports: only the web page can reach it, as when deployed.
+  api:
+    profiles: [app]
+    build: ../backend
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      WIZZAIR_API_VERSION: ${WIZZAIR_API_VERSION:-}
+    depends_on: [redis]
+
+  web:
+    profiles: [app]
+    build:
+      context: ../frontend
+      args:
+        API_URL: http://api:8000
+    environment:
+      ACCESS_KEY: local-test-key-only
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [api]
 
 volumes:
   redis-data:

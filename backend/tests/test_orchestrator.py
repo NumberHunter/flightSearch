@@ -36,7 +36,9 @@ from flightsearch.search import (
     Orchestrator,
     PastDatesError,
     RefreshFailedError,
+    TooManySearchesError,
 )
+from flightsearch.search.orchestrator import MAX_SEARCHES_WITH_STOPS
 
 VIE = AIRPORTS.get("VIE")
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -109,6 +111,56 @@ async def test_fetches_the_days_each_connecting_flight_can_leave() -> None:
         ("VIE", "BGY", d(5), d(7)),
         ("VIE", "SOF", d(9), d(11)),
     ]
+
+
+class SlowAirline(FakeAirline):
+    """Holds every route lookup until `answer` is set, and counts those that started."""
+
+    def __init__(self) -> None:
+        super().__init__([*VIA_VIENNA, *daily(BGY, VIE, d(20), d(20))])
+        self.answer = asyncio.Event()
+        self.started = 0
+
+    async def get_routes(self, origin: Airport) -> list[str]:
+        self.started += 1
+        await self.answer.wait()
+        return await super().get_routes(origin)
+
+
+async def test_searches_with_stops_take_turns_and_direct_ones_dont_wait() -> None:
+    airline = SlowAirline()
+    search = orchestrator(airline).search
+    dates = ExactDates(d(5))
+    one = asyncio.create_task(search(request(dates, max_stops=1)))
+    await asyncio.sleep(0.01)
+    lookups = airline.started
+
+    two = asyncio.create_task(search(request(dates, max_stops=1)))
+    await asyncio.sleep(0.01)
+    assert airline.started == lookups
+
+    direct = asyncio.create_task(search(request(dates)))
+    await asyncio.sleep(0.01)
+    assert airline.started > lookups
+
+    airline.answer.set()
+    results = await asyncio.gather(one, two, direct)
+    assert [len(result.trips) for result in results] == [1, 1, 0]
+
+
+async def test_a_full_queue_turns_searches_with_stops_away() -> None:
+    airline = SlowAirline()
+    search = orchestrator(airline).search
+    stops = request(ExactDates(d(5)), max_stops=1)
+    waiting = [asyncio.create_task(search(stops)) for _ in range(MAX_SEARCHES_WITH_STOPS)]
+    await asyncio.sleep(0.01)
+
+    with pytest.raises(TooManySearchesError, match="Try again in a minute"):
+        await search(stops)
+
+    airline.answer.set()
+    await asyncio.gather(*waiting)
+    assert (await search(stops)).trips  # there's room again
 
 
 async def test_only_connects_where_there_are_flights_on_the_dates() -> None:
