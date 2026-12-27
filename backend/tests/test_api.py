@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
@@ -9,12 +10,14 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 from fastapi.testclient import TestClient
 from search_helpers import AIRPORTS, BGY, SOF, STN, FakeAirline, leg
 
 from flightsearch.api import create_app
 from flightsearch.bootstrap import load_reference_data
 from flightsearch.domain import ExchangeRates, Provider
+from flightsearch.feedback import MAX_PER_VISITOR, FeedbackBox
 from flightsearch.search import Orchestrator
 
 VIE = AIRPORTS.get("VIE")
@@ -35,12 +38,22 @@ def airline() -> FakeAirline:
 
 
 @pytest.fixture
-def client(airline: FakeAirline) -> Iterator[TestClient]:
+def redis_server() -> FakeServer:
+    return FakeServer()
+
+
+@pytest.fixture
+def client(airline: FakeAirline, redis_server: FakeServer) -> Iterator[TestClient]:
     @asynccontextmanager
     async def open_fake() -> AsyncIterator[Orchestrator]:
         yield Orchestrator([airline], load_reference_data().resolver, load_rates, clock=lambda: NOW)
 
-    with TestClient(create_app(open_fake)) as client:
+    @asynccontextmanager
+    async def open_fake_box() -> AsyncIterator[FeedbackBox]:
+        async with FakeAsyncRedis(server=redis_server) as redis:
+            yield FeedbackBox(redis, {"203.0.113.5": "Varna"}.get, clock=lambda: NOW)
+
+    with TestClient(create_app(open_fake, open_fake_box)) as client:
         yield client
 
 
@@ -217,3 +230,54 @@ def test_places_lists_groups_and_airports(client: TestClient) -> None:
 def test_health_and_docs(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
     assert client.get("/openapi.json").status_code == 200
+
+
+# --- Feedback --------------------------------------------------------------------------
+
+
+def test_feedback_is_saved(client: TestClient, redis_server: FakeServer) -> None:
+    response = client.post(
+        "/feedback",
+        json={"message": "  Чудесно!  ", "name": " Ana "},
+        headers={"X-Real-IP": "203.0.113.5"},
+    )
+
+    assert response.status_code == 201
+    redis = FakeRedis(server=redis_server, decode_responses=True)
+    [key] = redis.keys("feedback:*")
+    assert json.loads(redis.get(key) or "") == {
+        "sent_at": "2026-12-01T12:00:00+00:00",
+        "name": "Ana",
+        "city": "Varna",
+        "message": "Чудесно!",
+    }
+
+
+@pytest.mark.parametrize(
+    "feedback", [{"message": "  "}, {"message": "x" * 2001}, {"message": "x", "name": "x" * 101}]
+)
+def test_empty_or_too_long_feedback_is_rejected(
+    client: TestClient, feedback: dict[str, str]
+) -> None:
+    assert client.post("/feedback", json=feedback).status_code == 422
+
+
+def test_one_visitor_cannot_flood_the_feedback(client: TestClient) -> None:
+    def send(ip: str) -> int:
+        body = {"message": "hi"}
+        response = client.post("/feedback", json=body, headers={"X-Real-IP": ip})
+        return int(response.status_code)
+
+    assert [send("203.0.113.5") for _ in range(MAX_PER_VISITOR + 1)] == [201] * 5 + [429]
+    assert send("203.0.113.6") == 201
+
+
+def test_feedback_says_so_when_it_cannot_be_saved(
+    client: TestClient, redis_server: FakeServer
+) -> None:
+    redis_server.connected = False
+
+    response = client.post("/feedback", json={"message": "hi"})
+
+    assert response.status_code == 503
+    assert "couldn't be saved" in response.json()["detail"]

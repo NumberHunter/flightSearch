@@ -1,4 +1,8 @@
 # The API. It has no login: never give this service a public address.
+FROM python:3.13-slim-trixie AS cities
+COPY scripts/download_cities.py ./
+RUN python download_cities.py /cities.mmdb
+
 FROM ghcr.io/astral-sh/uv:0.13.7-python3.13-trixie-slim AS build
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
@@ -10,6 +14,8 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim-trixie
 COPY --from=build /app/.venv /app/.venv
+COPY --from=cities /cities.mmdb /app/cities.mmdb
+ENV CITY_DATABASE=/app/cities.mmdb
 RUN useradd --system app
 USER app
 EXPOSE 8000

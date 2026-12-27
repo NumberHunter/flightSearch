@@ -55,6 +55,7 @@ Then open http://127.0.0.1:8000/docs to try it in the browser. It only accepts c
 |---|---|
 | `POST /searches` | Runs a search |
 | `POST /trips/refresh` | Gets one trip's current prices; send the trip as a search returned it |
+| `POST /feedback` | Saves feedback left on the page |
 | `GET /places` | Lists the airports and groups you can search |
 | `GET /health` | Confirms that the API is running |
 
@@ -90,6 +91,12 @@ docker compose --profile app up --build
 5. Turn on **Wait for CI** for `api` and `web`, so a push is only deployed once its tests pass.
 
 To replace the secret link, change `ACCESS_KEY`. The old link and everyone who used it stop working. If Wizz Air stops working, update `WIZZAIR_API_VERSION`.
+
+### Reading feedback
+
+The "Feedback" link at the bottom of the page saves each message in Redis, under a key starting with `feedback:` and the date. On Railway, open the `Redis` service's **Data** tab to read them. They never expire, but clearing all of Redis deletes them. To clear only the saved prices, delete the keys starting with `v1:`.
+
+[IP Geolocation by DB-IP](https://db-ip.com), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Current limits
 

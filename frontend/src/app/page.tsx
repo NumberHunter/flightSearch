@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { Feedback } from "@/components/feedback";
 import { SearchPage } from "@/components/search-page";
 
 export default function Page() {
@@ -8,6 +9,7 @@ export default function Page() {
       <Suspense>
         <SearchPage />
       </Suspense>
+      <Feedback />
     </main>
   );
 }

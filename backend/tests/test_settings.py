@@ -16,6 +16,7 @@ from flightsearch.settings import ENV_FILE, Settings
 def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("WIZZAIR_API_VERSION", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("CITY_DATABASE", raising=False)
 
 
 @pytest.fixture
@@ -30,6 +31,7 @@ def test_defaults_come_from_the_code() -> None:
 
     assert settings.wizzair_api_version == DEFAULT_API_VERSION
     assert settings.redis_url == DEFAULT_REDIS_URL
+    assert settings.city_database is None
 
 
 def test_environment_variables_override_the_defaults(monkeypatch: pytest.MonkeyPatch) -> None:

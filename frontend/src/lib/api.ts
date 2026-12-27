@@ -18,12 +18,15 @@ export type Trip = Schemas["TripOut"];
 const UNREACHABLE =
   process.env.NODE_ENV === "development"
     ? "The search service isn't answering. Start it with: flightsearch serve"
-    : "The search service isn't answering. Try again in a minute.";
+    : "The service isn't answering. Try again in a minute.";
 
 export const fetchPlaces = (signal?: AbortSignal) => call<Place[]>("/places", { signal });
 
 export const searchTrips = (request: SearchRequest, signal?: AbortSignal) =>
   call<SearchResult>("/searches", { ...jsonPost(request), signal });
+
+export const sendFeedback = (feedback: Schemas["FeedbackIn"]) =>
+  call<Schemas["FeedbackOut"]>("/feedback", jsonPost(feedback));
 
 export const refreshTrip = (trip: Trip) => call<RefreshResult>("/trips/refresh", jsonPost(trip));
 

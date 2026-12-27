@@ -3,4 +3,5 @@
 !uv.lock
 !README.md
 !src
+!scripts/download_cities.py
 **/__pycache__

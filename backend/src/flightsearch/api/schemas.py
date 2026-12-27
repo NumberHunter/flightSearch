@@ -391,6 +391,17 @@ class PlaceOut(BaseModel):
         )
 
 
+class FeedbackIn(_In):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: Annotated[str, Field(min_length=1, max_length=2000)]
+    name: Annotated[str, Field(max_length=100)] | None = None
+
+
+class FeedbackOut(BaseModel):
+    status: Literal["saved"] = "saved"
+
+
 class HealthOut(BaseModel):
     status: Literal["ok"] = "ok"
 

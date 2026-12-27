@@ -39,3 +39,5 @@ class Settings(BaseSettings):
     # Only the number, so pasting the whole apiUrl fails at startup, not as a 404 later.
     wizzair_api_version: Annotated[str, Field(pattern=r"^\d+(\.\d+)+$")] = DEFAULT_API_VERSION
     redis_url: str = DEFAULT_REDIS_URL
+    # Made by scripts/download_cities.py. Optional; the Dockerfile sets it.
+    city_database: Path | None = None

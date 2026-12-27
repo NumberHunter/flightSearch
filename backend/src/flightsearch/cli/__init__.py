@@ -114,8 +114,13 @@ def serve(
     import uvicorn
 
     from flightsearch.api import create_app
+    from flightsearch.feedback import open_feedback_box
 
-    uvicorn.run(create_app(partial(open_orchestrator, settings)), host=host, port=port)
+    app = create_app(
+        partial(open_orchestrator, settings),
+        partial(open_feedback_box, settings.redis_url, settings.city_database),
+    )
+    uvicorn.run(app, host=host, port=port)
 
 
 def _load_settings() -> Settings:

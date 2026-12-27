@@ -11,12 +11,14 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from flightsearch.api.schemas import (
     ErrorOut,
+    FeedbackIn,
+    FeedbackOut,
     HealthOut,
     PlaceOut,
     RefreshOut,
@@ -25,6 +27,7 @@ from flightsearch.api.schemas import (
     TripIn,
 )
 from flightsearch.bootstrap import load_reference_data
+from flightsearch.feedback import FeedbackBox, FeedbackNotSavedError, TooMuchFeedbackError
 from flightsearch.reference import UnknownAirportError, UnknownGroupError
 from flightsearch.search import (
     AllAirlinesFailedError,
@@ -41,26 +44,40 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
     },
 }
 
+_FEEDBACK_ERRORS: dict[int | str, dict[str, Any]] = {
+    422: {"model": ErrorOut, "description": "The feedback is empty or too long"},
+    429: {"model": ErrorOut, "description": "Too much feedback from one visitor"},
+    503: {"model": ErrorOut, "description": "The feedback couldn't be saved"},
+}
+
 
 def _get_orchestrator(request: Request) -> Orchestrator:
     orchestrator: Orchestrator = request.app.state.orchestrator
     return orchestrator
 
 
+def _get_feedback_box(request: Request) -> FeedbackBox:
+    box: FeedbackBox = request.app.state.feedback_box
+    return box
+
+
 # At module level, because FastAPI looks route annotations up there.
 Running = Annotated[Orchestrator, Depends(_get_orchestrator)]
+Box = Annotated[FeedbackBox, Depends(_get_feedback_box)]
 
 
 def create_app(
     open_orchestrator: Callable[[], AbstractAsyncContextManager[Orchestrator]],
+    open_feedback_box: Callable[[], AbstractAsyncContextManager[FeedbackBox]],
 ) -> FastAPI:
     """The app. One orchestrator serves every request, so the airlines' rate limits hold
     however many searches run at once."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with open_orchestrator() as orchestrator:
+        async with open_orchestrator() as orchestrator, open_feedback_box() as feedback_box:
             app.state.orchestrator = orchestrator
+            app.state.feedback_box = feedback_box
             yield
 
     app = FastAPI(title="flightSearch", lifespan=lifespan)
@@ -95,6 +112,14 @@ def create_app(
             PlaceOut.airport(airport) for airport in airports if airport.iata not in codes
         ]
 
+    @app.post("/feedback", status_code=201, responses=_FEEDBACK_ERRORS)
+    async def feedback(
+        body: FeedbackIn, box: Box, x_real_ip: Annotated[str | None, Header()] = None
+    ) -> FeedbackOut:
+        """Saves a visitor's feedback for the owner. Railway sets X-Real-IP."""
+        await box.save(body.message, name=body.name or None, ip=x_real_ip)
+        return FeedbackOut()
+
     @app.get("/health")
     async def health() -> HealthOut:
         return HealthOut()
@@ -128,5 +153,10 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AllAirlinesFailedError)
     @app.exception_handler(RefreshFailedError)
     @app.exception_handler(TooManySearchesError)
+    @app.exception_handler(FeedbackNotSavedError)
     async def unavailable(request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.exception_handler(TooMuchFeedbackError)
+    async def too_much(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=429)

@@ -8,6 +8,7 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.162.2",
     "httpx>=0.28.1",
+    "maxminddb>=3.3.0",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.2",
     "redis>=8.2.0",
