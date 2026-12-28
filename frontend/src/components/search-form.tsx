@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { findErrors, type FormErrors, type SearchForm, type Tab, TABS } from "@/lib/search";
+import { DateFields } from "./date-fields";
 import { PlacePicker } from "./place-picker";
 
 const TAB_NAMES: Record<Tab, string> = {
@@ -10,15 +11,8 @@ const TAB_NAMES: Record<Tab, string> = {
   be_there_on: "Be there on",
 };
 
-type TextField =
-  | "depart"
-  | "until"
-  | "returnOn"
-  | "beThere"
-  | "minNights"
-  | "maxNights"
-  | "minWait"
-  | "maxWait";
+type NumberField = "minNights" | "maxNights" | "minWait" | "maxWait";
+type DateName = "depart" | "until" | "returnOn" | "beThere";
 
 interface Props {
   initial: SearchForm;
@@ -39,19 +33,23 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
     if (Object.keys(findErrors(form)).length === 0) onSubmit(form);
   }
 
-  const input = (name: TextField, label: string, type: "date" | "number") => (
+  const input = (name: NumberField, label: string) => (
     <Field
       label={label}
-      type={type}
       value={form[name]}
       error={errors[name]}
       onChange={(value) => change({ [name]: value })}
     />
   );
+  const date = (name: DateName, label: string) => ({
+    label,
+    value: form[name],
+    error: errors[name],
+  });
   const nights = (
     <>
-      {input("minNights", "Min nights", "number")}
-      {input("maxNights", "Max nights", "number")}
+      {input("minNights", "Min nights")}
+      {input("maxNights", "Max nights")}
     </>
   );
 
@@ -88,21 +86,31 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         {form.tab === "exact" && (
-          <>
-            {input("depart", "Leave on", "date")}
-            {input("returnOn", "Return on (optional)", "date")}
-          </>
+          <DateFields
+            key="exact"
+            start={date("depart", "Leave on")}
+            end={{ ...date("returnOn", "Return on (optional)"), optional: true }}
+            onChange={({ start, end }) => change({ depart: start, returnOn: end })}
+          />
         )}
         {form.tab === "flexible" && (
           <>
-            {input("depart", "Leave from", "date")}
-            {input("until", "Leave until", "date")}
+            <DateFields
+              key="flexible"
+              start={date("depart", "Leave from")}
+              end={date("until", "Leave until")}
+              onChange={({ start, end }) => change({ depart: start, until: end })}
+            />
             {!form.oneWay && nights}
           </>
         )}
         {form.tab === "be_there_on" && (
           <>
-            {input("beThere", "Be there all day on", "date")}
+            <DateFields
+              key="be_there_on"
+              start={date("beThere", "Be there all day on")}
+              onChange={({ start }) => change({ beThere: start })}
+            />
             {nights}
           </>
         )}
@@ -110,8 +118,8 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
 
       {form.stops && (
         <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          {input("minWait", "Shortest wait (hours)", "number")}
-          {input("maxWait", "Longest wait (hours)", "number")}
+          {input("minWait", "Shortest wait (hours)")}
+          {input("maxWait", "Longest wait (hours)")}
           <div className="col-span-2 sm:pt-8">
             <Checkbox
               label="No overnight connections"
@@ -156,13 +164,12 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
 
 interface FieldProps {
   label: string;
-  type: "date" | "number";
   value: string;
   error: string | undefined;
   onChange: (value: string) => void;
 }
 
-function Field({ label, type, value, error, onChange }: FieldProps) {
+function Field({ label, value, error, onChange }: FieldProps) {
   const id = useId();
   return (
     <div>
@@ -171,9 +178,9 @@ function Field({ label, type, value, error, onChange }: FieldProps) {
       </label>
       <input
         id={id}
-        type={type}
-        min={type === "number" ? 0 : undefined}
-        step={type === "number" ? "any" : undefined}
+        type="number"
+        min={0}
+        step="any"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         aria-invalid={error !== undefined}

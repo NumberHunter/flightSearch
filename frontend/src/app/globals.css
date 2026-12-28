@@ -46,6 +46,27 @@ body {
   }
 }
 
+/* The calendar's own styles, in our colours. */
+.calendar.rdp-root {
+  --rdp-accent-color: var(--accent);
+  --rdp-accent-background-color: var(--accent-soft);
+  --rdp-range_start-color: var(--card);
+  --rdp-range_end-color: var(--card);
+  --rdp-day-width: 2.25rem;
+  --rdp-day-height: 2.25rem;
+  --rdp-day_button-width: 2.25rem;
+  --rdp-day_button-height: 2.25rem;
+  --rdp-months-gap: 1.5rem;
+  font-size: 0.875rem;
+}
+.calendar .rdp-selected {
+  font-size: inherit;
+  font-weight: 500;
+}
+.calendar .rdp-day:not(.rdp-selected) .rdp-day_button:hover:enabled {
+  background: var(--hover);
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
