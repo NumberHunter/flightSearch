@@ -36,6 +36,7 @@ from flightsearch.domain import (
     SearchRequest,
     Trip,
 )
+from flightsearch.logs import count_saved_lookups, fields
 from flightsearch.providers.base import ProviderError, RefreshableProvider
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import ExchangeRateError, LocationResolver
@@ -46,8 +47,10 @@ from flightsearch.search.constraints import (
     fetch_windows,
     onward_window,
 )
+from flightsearch.search.describe import describe_places, describe_request, why_no_trips
 from flightsearch.search.hubs import MAX_HUBS, Link, choose_hubs
 from flightsearch.search.refresh import FlightRef, RefreshedTrip, refresh_flight
+from flightsearch.search.totals import trip_total
 
 logger = logging.getLogger(__name__)
 
@@ -189,16 +192,27 @@ class _AirlineRun:
             if self._running == 0:
                 self.seconds += time.perf_counter() - self._running_since
 
-    def log(self) -> None:
+    def log(self, saved: int) -> None:
         logger.info(
-            "%s: %d direct and %d connecting routes, %d lookups (%d failed), %d flights in %.2f s",
+            "%s: %d direct and %d connecting routes, %d lookups (%d saved, %d failed), "
+            "%d flights in %.2f s",
             self.name,
             len(self.routes),
             len(self.connecting),
             self.lookups,
+            saved,
             len(self.errors),
             len(self.legs),
             self.seconds,
+            extra=fields(
+                event="airline",
+                airline=self.provider.provider,
+                lookups=self.lookups,
+                saved_lookups=saved,
+                failed_lookups=len(self.errors),
+                flights=len(self.legs),
+                seconds=round(self.seconds, 2),
+            ),
         )
 
     def report(self) -> AirlineReport:
@@ -273,14 +287,18 @@ class Orchestrator:
                 "or search direct flights only."
             )
         self._searches_with_stops += 1
+        queued = time.perf_counter()
         try:
             async with self._stops_turn:
-                return await self._run(request, plan)
+                return await self._run(request, plan, waited=time.perf_counter() - queued)
         finally:
             self._searches_with_stops -= 1
 
-    async def _run(self, request: SearchRequest, plan: _Plan) -> SearchResult:
+    async def _run(
+        self, request: SearchRequest, plan: _Plan, *, waited: float = 0.0
+    ) -> SearchResult:
         started = time.perf_counter()
+        saved = count_saved_lookups()
         runs = [_AirlineRun(provider) for provider in self._providers]
         async with asyncio.TaskGroup() as tasks:
             rates_task = tasks.create_task(self._rates())
@@ -289,7 +307,7 @@ class Orchestrator:
                 tasks.create_task(run.timed(_fetch_direct(run, plan)))
             hubs = await _fetch_connecting(runs, plan) if plan.max_stops > 0 else []
         for run in runs:
-            run.log()
+            run.log(saved[run.provider.provider])
         rates = rates_task.result()
 
         reports = tuple(run.report() for run in runs)
@@ -308,14 +326,9 @@ class Orchestrator:
             rates=rates,
         )
         seconds = time.perf_counter() - started
-        logger.info(
-            "Search finished in %.2f s: %d lookups, %d flights, %d trips",
-            seconds,
-            sum(report.lookups for report in reports),
-            len(legs),
-            len(trips),
-        )
-        return SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds, tuple(hubs))
+        result = SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds, tuple(hubs))
+        _log_search(request, plan, result, legs, saved=saved.total(), waited=waited)
+        return result
 
     async def refresh(
         self,
@@ -329,7 +342,7 @@ class Orchestrator:
         Raises PastDatesError if a flight has left, ValueError if the flights don't make
         a trip, and RefreshFailedError if an airline couldn't be asked.
         """
-        now = self._clock()
+        now, started = self._clock(), time.perf_counter()
         flights = [*outbound, *(inbound or ())]
         if any(flight.departure <= now for flight in flights):
             raise PastDatesError("This trip has a flight that has already left")
@@ -346,13 +359,22 @@ class Orchestrator:
             ) from exc
         legs = [leg for leg, _ in refreshed]
         split = len(outbound)
-        return RefreshedTrip(
+        result = RefreshedTrip(
             trip=Trip(
                 Journey(tuple(legs[:split])), Journey(tuple(legs[split:])) if inbound else None
             ),
             warnings=tuple(warning for _, warning in refreshed if warning is not None),
             rates=await self._rates(),
         )
+        seconds = time.perf_counter() - started
+        logger.info(
+            "Price refreshed: %s, now %s, in %.2f s",
+            ", ".join(_flight(flight) for flight in flights),
+            _price(result.trip, result.rates),
+            seconds,
+            extra=fields(event="refresh", seconds=round(seconds, 2)),
+        )
+        return result
 
     def _provider_for(self, flight: FlightRef) -> RefreshableProvider:
         for provider in self._providers:
@@ -397,6 +419,75 @@ class Orchestrator:
         except ExchangeRateError as exc:
             logger.warning("Exchange rates unavailable: %s", exc)
             return None
+
+
+def _log_search(
+    request: SearchRequest,
+    plan: _Plan,
+    result: SearchResult,
+    legs: Collection[Leg],
+    *,
+    saved: int,
+    waited: float,
+) -> None:
+    """The one line that says what was asked and what came of it."""
+    reason = None
+    if result.trips:
+        count = "1 trip" if len(result.trips) == 1 else f"{len(result.trips)} trips"
+        found = f"{count} from {_price(result.trips[0], result.rates)}"
+    else:
+        reason = why_no_trips(
+            legs,
+            plan.origins,
+            plan.destinations,
+            any_routes=any(report.routes or report.connecting_routes for report in result.airlines),
+            round_trip=request.is_round_trip,
+        )
+        found = f"no trips, {reason}"
+    lookups = sum(report.lookups for report in result.airlines)
+    failed = sum(report.failed_lookups for report in result.airlines)
+    logger.info(
+        "Search finished: %s. Result: %s. %d lookups (%d saved, %d failed) in %.2f s%s",
+        describe_request(request),
+        found,
+        lookups,
+        saved,
+        failed,
+        result.seconds,
+        f" after waiting {waited:.2f} s" if waited >= 0.01 else "",
+        extra=fields(
+            event="search",
+            origin=describe_places(request.origin),
+            destination=describe_places(request.destination),
+            max_stops=request.max_stops,
+            trips=len(result.trips),
+            no_trips_reason=reason,
+            lookups=lookups,
+            saved_lookups=saved,
+            failed_lookups=failed,
+            seconds=round(result.seconds, 2),
+            waited_seconds=round(waited, 2),
+        ),
+    )
+
+
+def _price(trip: Trip, rates: ExchangeRates | None) -> str:
+    total = trip_total(trip, rates)
+    parts = [
+        f"{money.amount:.2f} {money.currency}"
+        for money in (total.euros, *total.unconverted)
+        if money is not None
+    ]
+    if total.check_price:
+        parts.append("a price to check")
+    return " + ".join(parts)
+
+
+def _flight(flight: FlightRef) -> str:
+    return (
+        f"{AIRLINE_NAMES[flight.provider]} {flight.origin.iata}-{flight.destination.iata} "
+        f"{flight.departure:%Y-%m-%d %H:%M}"
+    )
 
 
 def _from_today(window: DateWindow, departures: Iterable[Airport], now: datetime) -> DateWindow:

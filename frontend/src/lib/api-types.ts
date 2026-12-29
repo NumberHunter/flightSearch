@@ -170,11 +170,14 @@ export interface components {
         };
         /**
          * ErrorOut
-         * @description Every error has one sentence to show to the user.
+         * @description Every error has one sentence to show to the user. `search_id` finds a failed search
+         *     or refresh in the log.
          */
         ErrorOut: {
             /** Detail */
             detail: string;
+            /** Search Id */
+            search_id?: string | null;
         };
         /** ExactDatesIn */
         ExactDatesIn: {
@@ -408,7 +411,7 @@ export interface components {
         /**
          * SearchOut
          * @description `airlines` explains an empty result: no routes means nobody flies there direct.
-         *     `connection_airports` are where stops were tried.
+         *     `connection_airports` are where stops were tried. `search_id` finds it in the log.
          */
         SearchOut: {
             /** Trips */
@@ -421,6 +424,8 @@ export interface components {
             connection_airports: string[];
             /** Seconds */
             seconds: number;
+            /** Search Id */
+            search_id: string | null;
         };
         /**
          * StayIn

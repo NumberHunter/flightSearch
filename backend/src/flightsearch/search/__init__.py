@@ -8,6 +8,7 @@ from flightsearch.search.constraints import (
     compile_constraints,
     fetch_windows,
 )
+from flightsearch.search.describe import describe_request
 from flightsearch.search.hubs import choose_hubs
 from flightsearch.search.journeys import build_journeys
 from flightsearch.search.orchestrator import (
@@ -42,6 +43,7 @@ __all__ = [
     "build_trips",
     "choose_hubs",
     "compile_constraints",
+    "describe_request",
     "fetch_windows",
     "rank_key",
     "trip_total",

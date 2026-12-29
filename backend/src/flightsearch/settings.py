@@ -19,6 +19,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from flightsearch.cache import DEFAULT_REDIS_URL
+from flightsearch.logs import LogFormat
 from flightsearch.providers.wizzair.provider import DEFAULT_API_VERSION
 
 # An absolute path, so the file is found whichever folder a command runs from.
@@ -41,3 +42,5 @@ class Settings(BaseSettings):
     redis_url: str = DEFAULT_REDIS_URL
     # Made by scripts/download_cities.py. Optional; the Dockerfile sets it.
     city_database: Path | None = None
+    # How `flightsearch serve` logs. The Dockerfile sets json.
+    log_format: LogFormat = "text"

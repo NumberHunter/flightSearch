@@ -23,6 +23,7 @@ import maxminddb
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from flightsearch.logs import fields
 from flightsearch.providers.http import utc_now
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ class FeedbackBox:
             raise FeedbackNotSavedError(
                 "Your feedback couldn't be saved. Try again in a minute."
             ) from exc
+        logger.info("Feedback saved as %s", key, extra=fields(event="feedback"))
 
     def _recent(self, visitor: str, now: datetime) -> deque[datetime]:
         """When this visitor sent feedback in the last hour. Forgets everything older."""

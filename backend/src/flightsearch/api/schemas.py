@@ -331,22 +331,24 @@ class AirlineOut(BaseModel):
 
 class SearchOut(BaseModel):
     """`airlines` explains an empty result: no routes means nobody flies there direct.
-    `connection_airports` are where stops were tried."""
+    `connection_airports` are where stops were tried. `search_id` finds it in the log."""
 
     trips: list[TripOut]
     warnings: list[str]
     airlines: list[AirlineOut]
     connection_airports: list[str]
     seconds: float
+    search_id: str | None
 
     @classmethod
-    def of(cls, result: SearchResult) -> Self:
+    def of(cls, result: SearchResult, search_id: str | None = None) -> Self:
         return cls(
             trips=[TripOut.of(trip, result.rates) for trip in result.trips],
             warnings=list(result.warnings),
             airlines=[AirlineOut.of(report) for report in result.airlines],
             connection_airports=[hub.iata for hub in result.hubs],
             seconds=round(result.seconds, 3),
+            search_id=search_id,
         )
 
 
@@ -407,9 +409,11 @@ class HealthOut(BaseModel):
 
 
 class ErrorOut(BaseModel):
-    """Every error has one sentence to show to the user."""
+    """Every error has one sentence to show to the user. `search_id` finds a failed search
+    or refresh in the log."""
 
     detail: str
+    search_id: str | None = None
 
 
 def _minutes(duration: timedelta) -> int:

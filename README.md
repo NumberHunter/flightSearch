@@ -92,6 +92,18 @@ docker compose --profile app up --build
 
 To replace the secret link, change `ACCESS_KEY`. The old link and everyone who used it stop working. If Wizz Air stops working, update `WIZZAIR_API_VERSION`.
 
+### Reading the log
+
+On Railway, open the `api` service's logs. Each search ends with one line saying what was asked, what it found or why it found nothing, how many lookups used saved prices, and how long it took:
+
+```
+[6dmmv3] Search finished: PDV, SOF to LON, out 2027-02-07 to 2027-02-14, 3-8 nights, direct only. Result: 30 trips from 39.98 EUR. 34 lookups (18 saved, 0 failed) in 1.16 s
+```
+
+The code in brackets is the search ID, which every line about that search starts with. The page shows it when something goes wrong, so searching the log for it finds the problem. Each line is JSON with a level and fields you can filter by, such as `search_id`, `event` (`search`, `airline`, `refresh`, `feedback` or `failure`) and `no_trips_reason`. IP addresses, names and feedback text are never logged.
+
+On your own computer the log is plain text; set `LOG_FORMAT=json` to see what Railway gets.
+
 ### Reading feedback
 
 The "Feedback" link at the bottom of the page saves each message in Redis, under a key starting with `feedback:` and the date. On Railway, open the `Redis` service's **Data** tab to read them. They never expire, but clearing all of Redis deletes them. To clear only the saved prices, delete the keys starting with `v1:`.

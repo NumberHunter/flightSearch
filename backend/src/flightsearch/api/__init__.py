@@ -7,13 +7,16 @@ public. When deployed, only the web page can reach it, and the page asks for the
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterator
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from flightsearch.api.schemas import (
     ErrorOut,
@@ -28,13 +31,17 @@ from flightsearch.api.schemas import (
 )
 from flightsearch.bootstrap import load_reference_data
 from flightsearch.feedback import FeedbackBox, FeedbackNotSavedError, TooMuchFeedbackError
+from flightsearch.logs import current_search_id, fields, start_search_id
 from flightsearch.reference import UnknownAirportError, UnknownGroupError
 from flightsearch.search import (
     AllAirlinesFailedError,
     Orchestrator,
     RefreshFailedError,
     TooManySearchesError,
+    describe_request,
 )
+
+logger = logging.getLogger(__name__)
 
 _ERRORS: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorOut, "description": "The request can't be searched"},
@@ -84,12 +91,13 @@ def create_app(
     reference = load_reference_data()
 
     @app.post("/searches", responses=_ERRORS)
-    async def search(body: SearchIn, orchestrator: Running) -> SearchOut:
+    async def search(body: SearchIn, orchestrator: Running, http: Request) -> SearchOut:
         """The cheapest trips. Answers when every airline has been checked."""
         with _invalid_as_422():
             request = body.to_domain(reference.resolver)
+            http.state.search = describe_request(request)  # for the log, if it fails
             result = await orchestrator.search(request)
-        return SearchOut.of(result)
+        return SearchOut.of(result, current_search_id())
 
     @app.post("/trips/refresh", responses=_ERRORS)
     async def refresh(body: TripIn, orchestrator: Running) -> RefreshOut:
@@ -125,7 +133,21 @@ def create_app(
         return HealthOut()
 
     _add_error_handlers(app)
+    app.add_middleware(_SearchIds)
     return app
+
+
+class _SearchIds:
+    """Gives each search and refresh its ID before anything can go wrong with it. Each
+    request runs in its own task, so the ID ends with the request."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] in ("/searches", "/trips/refresh"):
+            start_search_id()
+        await self._app(scope, receive, send)
 
 
 # --- Errors ----------------------------------------------------------------------------
@@ -141,6 +163,11 @@ def _invalid_as_422() -> Iterator[None]:
 
 
 def _add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(StarletteHTTPException)
+    async def refused(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Searches that can't be run, and addresses that don't exist."""
+        return _error(request, exc.status_code, str(exc.detail), headers=exc.headers)
+
     @app.exception_handler(RequestValidationError)
     async def invalid_body(request: Request, exc: RequestValidationError) -> JSONResponse:
         """The same shape as every other error, instead of FastAPI's list."""
@@ -148,15 +175,39 @@ def _add_error_handlers(app: FastAPI) -> None:
             f"{'.'.join(str(part) for part in error['loc'][1:]) or 'body'}: {error['msg']}"
             for error in exc.errors()
         ]
-        return JSONResponse({"detail": "; ".join(problems)}, status_code=422)
+        return _error(request, 422, "; ".join(problems))
 
     @app.exception_handler(AllAirlinesFailedError)
     @app.exception_handler(RefreshFailedError)
     @app.exception_handler(TooManySearchesError)
     @app.exception_handler(FeedbackNotSavedError)
     async def unavailable(request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=503)
+        return _error(request, 503, str(exc))
 
     @app.exception_handler(TooMuchFeedbackError)
     async def too_much(request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=429)
+        return _error(request, 429, str(exc))
+
+    @app.exception_handler(Exception)
+    async def bug(request: Request, exc: Exception) -> JSONResponse:
+        """The server logs the traceback itself."""
+        return _error(request, 500, "Something went wrong on our side. Try again in a minute.")
+
+
+def _error(
+    request: Request, status: int, detail: str, headers: Mapping[str, str] | None = None
+) -> JSONResponse:
+    """The only record of a request that failed: successful ones log what they did."""
+    search = getattr(request.state, "search", None)
+    logger.log(
+        logging.ERROR if status >= 500 else logging.WARNING,
+        "%s %s failed (%d): %s%s",
+        request.method,
+        request.url.path,
+        status,
+        detail,
+        f" (search: {search})" if search else "",
+        extra=fields(event="failure", path=request.url.path, status=status),
+    )
+    body = ErrorOut(detail=detail, search_id=current_search_id())
+    return JSONResponse(body.model_dump(exclude_none=True), status_code=status, headers=headers)

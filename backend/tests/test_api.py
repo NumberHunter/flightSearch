@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
@@ -281,3 +282,91 @@ def test_feedback_says_so_when_it_cannot_be_saved(
 
     assert response.status_code == 503
     assert "couldn't be saved" in response.json()["detail"]
+
+
+# --- The log ---------------------------------------------------------------------------
+
+
+def test_a_search_logs_what_was_asked_and_found(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, "flightsearch"):
+        search_id = client.post("/searches", json=body()).json()["search_id"]
+
+    assert search_id
+    line = caplog.messages[-1]
+    assert "SOF to LON, out 2026-12-05, back 2026-12-09, direct only" in line
+    assert "1 trip from 20.00 EUR" in line
+    assert getattr(caplog.records[-1], "fields")["trips"] == 1  # noqa: B009
+
+
+def test_an_empty_search_logs_why(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, "flightsearch"):
+        client.post("/searches", json=body(destination=["VIE"]))
+    assert "no trips, no airline flies this route" in caplog.messages[-1]
+
+
+def test_a_failed_search_logs_the_search_and_returns_its_id(
+    client: TestClient, airline: FakeAirline, caplog: pytest.LogCaptureFixture
+) -> None:
+    airline.routes_fail = True
+    response = client.post("/searches", json=body())
+
+    assert response.json()["search_id"]
+    assert caplog.records[-1].levelname == "ERROR"
+    assert "POST /searches failed (503)" in caplog.messages[-1]
+    assert "(search: SOF to LON, out 2026-12-05" in caplog.messages[-1]
+
+
+def test_invalid_requests_are_logged_with_their_reason(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    response = client.post("/searches", json=body(origin=["XXX"]))
+    assert response.json()["search_id"]
+    assert caplog.records[-1].levelname == "WARNING"
+    assert "XXX" in caplog.messages[-1]
+
+    client.post("/searches", json=body(max_stops=2))
+    assert "max_stops" in caplog.messages[-1]
+
+    assert client.get("/nowhere").json() == {"detail": "Not Found"}
+    assert "GET /nowhere failed (404)" in caplog.messages[-1]
+
+
+def test_a_bug_still_answers_with_the_search_id(
+    client: TestClient, airline: FakeAirline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(origin: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(airline, "get_routes", broken)
+    quiet = TestClient(client.app, raise_server_exceptions=False)
+    response = quiet.post("/searches", json=body())
+
+    assert response.status_code == 500
+    assert response.json()["search_id"]
+    assert "a bug" not in response.text
+
+
+def test_the_log_never_has_the_visitors_address_name_or_message(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    message = {"message": "Secret words", "name": "Maria"}
+    with caplog.at_level(logging.INFO):
+        client.post("/feedback", json=message, headers={"X-Real-IP": "203.0.113.5"})
+        client.post("/feedback", json={**message, "message": "Secret words" * 500})
+
+    assert "Feedback saved as feedback:" in caplog.text
+    assert "POST /feedback failed (422)" in caplog.text
+    for private in ("Secret", "Maria", "203.0.113.5", "Varna"):
+        assert private not in caplog.text
+
+
+def test_a_refresh_logs_the_flights_and_price(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    [trip] = client.post("/searches", json=body()).json()["trips"]
+    with caplog.at_level(logging.INFO, "flightsearch"):
+        client.post("/trips/refresh", json=trip)
+    assert "Synthetic SOF-STN 2026-12-05 22:00" in caplog.messages[-1]
+    assert "now 20.00 EUR" in caplog.messages[-1]

@@ -2,7 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
-import { type Connection, refreshTrip, type Trip } from "@/lib/api";
+import { ApiError, type Connection, refreshTrip, type Trip } from "@/lib/api";
 import {
   airportChanges,
   formatAge,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/format";
 import { placeLabel } from "@/lib/places";
 import { usePlaces } from "@/lib/use-places";
+import { SearchId } from "./search-id";
 
 export function TripCard({ trip: found }: { trip: Trip }) {
   const { byCode } = usePlaces();
@@ -66,9 +67,10 @@ export function TripCard({ trip: found }: { trip: Trip }) {
         </p>
       ))}
       {refresh.error && (
-        <p role="alert" className="mb-2 rounded-lg bg-bad-soft px-3 py-1.5 text-sm break-words text-bad">
+        <div role="alert" className="mb-2 rounded-lg bg-bad-soft px-3 py-1.5 text-sm break-words text-bad">
           {refresh.error.message}
-        </p>
+          <SearchId id={refresh.error instanceof ApiError ? refresh.error.searchId : null} />
+        </div>
       )}
       <Direction label="Out" journey={trip.outbound} />
       {trip.inbound && <Direction label="Back" journey={trip.inbound} />}

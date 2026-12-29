@@ -15,7 +15,7 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.13-slim-trixie
 COPY --from=build /app/.venv /app/.venv
 COPY --from=cities /cities.mmdb /app/cities.mmdb
-ENV CITY_DATABASE=/app/cities.mmdb
+ENV CITY_DATABASE=/app/cities.mmdb LOG_FORMAT=json
 RUN useradd --system app
 USER app
 EXPOSE 8000

@@ -1,7 +1,8 @@
 "use client";
 
-import type { SearchResult } from "@/lib/api";
+import { ApiError, type SearchResult } from "@/lib/api";
 import { explainNoTrips } from "@/lib/format";
+import { SearchId } from "./search-id";
 import { TripCard } from "./trip-card";
 
 interface Props {
@@ -19,9 +20,10 @@ export function Results({ result, error, searching, onAddStops }: Props) {
         {searching && "Checking Ryanair, Wizz Air and easyJet…"}
       </p>
       {error && !searching && (
-        <p role="alert" className="rounded-lg bg-bad-soft px-4 py-3 text-sm text-bad">
+        <div role="alert" className="rounded-lg bg-bad-soft px-4 py-3 text-sm text-bad">
           {error.message}
-        </p>
+          <SearchId id={error instanceof ApiError ? error.searchId : null} />
+        </div>
       )}
       {result && !searching && !error && <Found result={result} onAddStops={onAddStops} />}
     </section>
@@ -44,6 +46,11 @@ function Found({ result, onAddStops }: { result: SearchResult; onAddStops: Props
           {warning}
         </p>
       ))}
+      {result.warnings.length > 0 && (
+        <div className="mb-3 text-muted">
+          <SearchId id={result.search_id} />
+        </div>
+      )}
       {count === 0 && <p className="text-sm">{explainNoTrips(result, onAddStops === undefined)}</p>}
       {count === 0 && onAddStops && (
         <button type="button" onClick={onAddStops} className="button mt-3">

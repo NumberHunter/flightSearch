@@ -9,6 +9,7 @@ from fakeredis import FakeAsyncRedis
 
 from flightsearch.cache import CachedProvider, CacheUnavailableError, RedisCache
 from flightsearch.domain import Airport, Leg, Money, PriceConfidence, Provider
+from flightsearch.logs import count_saved_lookups
 from flightsearch.providers import (
     CacheableProvider,
     Fetched,
@@ -436,3 +437,24 @@ async def test_concurrent_route_lookups_share_one_network_fetch(redis: FakeAsync
 
     assert routes == (["STN"], ["SOF"])
     assert airline.network_calls == 1
+
+
+@pytest.mark.parametrize("network", [None, {"SOF": ["STN"]}])
+async def test_counts_the_lookups_that_needed_no_request(
+    redis: FakeAsyncRedis, network: dict[str, list[str]] | None
+) -> None:
+    airline = FakeAirline(flight_days=[date(2027, 1, 5)], network=network)
+    provider = CachedProvider(airline, RedisCache(redis), AIRPORTS, clock=Clock())
+    day = date(2027, 1, 5)
+    saved = count_saved_lookups()
+
+    await provider.get_routes(SOF)
+    await provider.get_daily_fares(SOF, STN, day, day)
+    assert saved.total() == 0
+
+    await provider.get_routes(SOF)
+    await provider.get_daily_fares(SOF, STN, day, day)
+    assert saved == {Provider.RYANAIR: 2}
+
+    await provider.get_daily_fares(SOF, STN, day, day, refresh=True)
+    assert saved.total() == 2

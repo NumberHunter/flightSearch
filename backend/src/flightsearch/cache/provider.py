@@ -46,6 +46,7 @@ from flightsearch.cache.serialization import (
 )
 from flightsearch.cache.ttl import ROUTES_TTL, flight_ttl
 from flightsearch.domain import BASE_CURRENCY, Airport, Leg, Provider
+from flightsearch.logs import note_saved_lookup
 from flightsearch.providers.base import CacheableProvider, Fetched, LookupKind
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import AirportRepository
@@ -138,9 +139,12 @@ class CachedProvider:
             raw = (await self._get([key]))[0]
             if raw is not None:
                 try:
-                    return load_routes(raw)
+                    routes = load_routes(raw)
                 except CacheDataError as exc:
                     logger.warning("Ignoring unreadable cache entry %s: %s", key, exc)
+                else:
+                    note_saved_lookup(self.provider)
+                    return routes
         routes = await self._provider.get_routes(origin)
         await self._set({key: (dump_routes(routes), ROUTES_TTL)})
         return routes
@@ -174,6 +178,7 @@ class CachedProvider:
         by_day = {} if refresh else await self._read_days(days, keys_for(days))
         missing = [day for day in days if day not in by_day]
         if not missing:
+            note_saved_lookup(self.provider)
             return by_day
 
         start, end = self._provider.fetch_range(kind, missing[0], missing[-1])
@@ -190,6 +195,8 @@ class CachedProvider:
                 for day in missing:
                     if day in stored[kind]:
                         by_day[day] = stored[kind][day]
+            else:
+                note_saved_lookup(self.provider)
         return by_day
 
     async def _read_days(self, days: Sequence[date], keys: list[str]) -> dict[date, list[Leg]]:
@@ -251,14 +258,17 @@ class CachedProvider:
             raw = (await self._get([key]))[0]
             if raw is not None:
                 try:
-                    return load_network(raw)
+                    network = load_network(raw)
                 except CacheDataError as exc:
                     logger.warning("Ignoring unreadable cache entry %s: %s", key, exc)
-        network = await self._provider.get_route_network()
-        self._has_network = network is not None
-        if network is not None:
-            await self._set({key: (dump_network(network), ROUTES_TTL)})
-        return network
+                else:
+                    note_saved_lookup(self.provider)
+                    return network
+        fetched = await self._provider.get_route_network()
+        self._has_network = fetched is not None
+        if fetched is not None:
+            await self._set({key: (dump_network(fetched), ROUTES_TTL)})
+        return fetched
 
     # --- Talking to the cache ----------------------------------------------------------
 

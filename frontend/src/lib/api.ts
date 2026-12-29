@@ -36,6 +36,16 @@ const jsonPost = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** `searchId` finds the failed search or refresh in the log. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly searchId: string | null,
+  ) {
+    super(message);
+  }
+}
+
 async function call<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
   let body: unknown;
@@ -49,6 +59,6 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
   }
   if (response.ok) return body as T;
   // Every API error has one sentence to show.
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  throw new Error(typeof detail === "string" ? detail : UNREACHABLE);
+  const { detail, search_id } = (body ?? {}) as Partial<Schemas["ErrorOut"]>;
+  throw new ApiError(detail ?? UNREACHABLE, search_id ?? null);
 }

@@ -19,6 +19,7 @@ from flightsearch.domain.search_request import (
     MAX_RESULTS_LIMIT,
     MAX_SUPPORTED_STOPS,
 )
+from flightsearch.logs import set_up_server_logging
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import UnknownAirportError, UnknownGroupError
 from flightsearch.search import AllAirlinesFailedError, SearchResult
@@ -109,7 +110,7 @@ def serve(
 ) -> None:
     """Start the API, by default for this computer only. Try it at http://127.0.0.1:8000/docs."""
     settings = _load_settings()
-    _set_up_logging(verbose=True)
+    set_up_server_logging(settings.log_format)
     # Imported here so searches don't wait for the web framework to load.
     import uvicorn
 
@@ -120,7 +121,8 @@ def serve(
         partial(open_orchestrator, settings),
         partial(open_feedback_box, settings.redis_url, settings.city_database),
     )
-    uvicorn.run(app, host=host, port=port)
+    # Our own logging instead of uvicorn's; the app logs the requests that fail.
+    uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)
 
 
 def _load_settings() -> Settings:
