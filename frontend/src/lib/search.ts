@@ -1,6 +1,8 @@
 /** The search form's values, kept in the page's address, and the API request they make. */
 
+import { addDays } from "date-fns";
 import type { SearchRequest } from "./api";
+import { toDate, toDay } from "./dates";
 
 export const TABS = ["exact", "flexible", "be_there_on"] as const;
 export type Tab = (typeof TABS)[number];
@@ -13,8 +15,10 @@ export interface SearchForm {
   depart: string; // the day, or the first day of a range
   until: string; // the last day of a range
   returnOn: string;
+  returnFrom: string; // flexible dates only; both or neither
+  returnUntil: string;
   beThere: string;
-  minNights: string;
+  minNights: string; // with return dates, both can be left empty
   maxNights: string;
   oneWay: boolean; // flexible dates only
   sameAirports: boolean;
@@ -33,6 +37,8 @@ export const EMPTY_FORM: SearchForm = {
   depart: "",
   until: "",
   returnOn: "",
+  returnFrom: "",
+  returnUntil: "",
   beThere: "",
   minNights: "3",
   maxNights: "7",
@@ -58,6 +64,10 @@ export function toParams(form: SearchForm): URLSearchParams {
   }
   if (form.tab === "exact" && form.returnOn) params.set("return", form.returnOn);
   if (form.tab === "flexible") params.set("until", form.until);
+  if (usesReturnDates(form)) {
+    params.set("backFrom", form.returnFrom);
+    params.set("backUntil", form.returnUntil);
+  }
   if (usesNights(form)) {
     params.set("min", form.minNights);
     params.set("max", form.maxNights);
@@ -77,6 +87,8 @@ export function fromParams(params: URLSearchParams): SearchForm | null {
   if (tab === undefined) return null;
   const text = (name: string) => params.get(name) ?? "";
   const list = (name: string) => text(name).split(",").filter(Boolean);
+  // Return dates without nights: the nights were left empty.
+  const defaults = params.has("backFrom") ? { minNights: "", maxNights: "" } : EMPTY_FORM;
   const [minWait, maxWait] = text("wait").split("-");
   return {
     tab,
@@ -85,10 +97,12 @@ export function fromParams(params: URLSearchParams): SearchForm | null {
     depart: text("depart"),
     until: text("until"),
     returnOn: text("return"),
+    returnFrom: text("backFrom"),
+    returnUntil: text("backUntil"),
     beThere: text("date"),
-    minNights: params.get("min") ?? EMPTY_FORM.minNights,
-    maxNights: params.get("max") ?? EMPTY_FORM.maxNights,
-    oneWay: tab === "flexible" && !params.has("min"),
+    minNights: params.get("min") ?? defaults.minNights,
+    maxNights: params.get("max") ?? defaults.maxNights,
+    oneWay: tab === "flexible" && !params.has("min") && !params.has("backFrom"),
     sameAirports: params.get("same") === "1",
     stops: params.get("stops") === "1",
     minWait: minWait || EMPTY_FORM.minWait,
@@ -124,6 +138,12 @@ export function findErrors(form: SearchForm): FormErrors {
       errors.maxNights = "A full day there needs at least 2 nights";
     }
   }
+  if (form.tab === "flexible" && !form.oneWay) {
+    if (!usesNights(form) && !usesReturnDates(form)) {
+      errors.minNights = "Enter nights or return dates";
+    }
+    Object.assign(errors, findReturnErrors(form, errors));
+  }
   if (form.stops) {
     if (!isHours(form.minWait) || Number(form.minWait) < 0.5) {
       errors.minWait = "Enter hours, at least 0.5";
@@ -135,6 +155,28 @@ export function findErrors(form: SearchForm): FormErrors {
     }
   }
   return errors;
+}
+
+function findReturnErrors(form: SearchForm, others: FormErrors): FormErrors {
+  if (!usesReturnDates(form)) return {};
+  if (!form.returnFrom) return { returnFrom: "Choose a day" };
+  if (!form.returnUntil) return { returnUntil: "Choose a day" };
+  if (form.returnUntil < form.returnFrom) {
+    return { returnUntil: "This is before the first day" };
+  }
+  if (Object.keys(others).some((name) => FLEXIBLE_FIELDS.includes(name))) return {};
+  if (form.returnUntil < form.depart) return { returnUntil: "This is before you leave" };
+  if (!usesNights(form)) return {};
+  if (form.returnUntil < daysAfter(form.depart, Number(form.minNights))) {
+    return { returnUntil: `Too early for a stay of ${form.minNights} nights` };
+  }
+  // Nights count from landing, which can be the next day, or later with a stop. The API
+  // knows exactly how much later.
+  const landing = form.stops ? 4 : 1;
+  if (form.returnFrom > daysAfter(form.until, landing + Number(form.maxNights))) {
+    return { returnFrom: `Too late for a stay of ${form.maxNights} nights` };
+  }
+  return {};
 }
 
 export function toRequest(form: SearchForm): SearchRequest {
@@ -163,7 +205,8 @@ function toDates(form: SearchForm): SearchRequest["dates"] {
       return {
         type: "flexible",
         depart: { start: form.depart, end: form.until },
-        stay: form.oneWay ? null : stay,
+        stay: usesNights(form) ? stay : null,
+        return: usesReturnDates(form) ? { start: form.returnFrom, end: form.returnUntil } : null,
       };
     case "be_there_on":
       return { type: "be_there_on", date: form.beThere, stay };
@@ -171,7 +214,16 @@ function toDates(form: SearchForm): SearchRequest["dates"] {
 }
 
 const usesNights = (form: SearchForm) =>
-  form.tab === "be_there_on" || (form.tab === "flexible" && !form.oneWay);
+  form.tab === "be_there_on" ||
+  (form.tab === "flexible" && !form.oneWay && Boolean(form.minNights || form.maxNights));
+
+const usesReturnDates = (form: SearchForm) =>
+  form.tab === "flexible" && !form.oneWay && Boolean(form.returnFrom || form.returnUntil);
+
+/** The fields the return dates are compared with. */
+const FLEXIBLE_FIELDS = ["depart", "until", "minNights", "maxNights"];
+
+const daysAfter = (day: string, count: number) => toDay(addDays(toDate(day)!, count));
 
 const isHours = (text: string) => /^\d{1,2}(\.\d{1,2})?$/.test(text);
 const isNights = (text: string) => /^\d{1,3}$/.test(text);

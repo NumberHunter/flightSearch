@@ -10,17 +10,25 @@ interface DateField {
   label: string;
   value: string;
   error: string | undefined;
+  /** Shown while empty. */
+  placeholder?: string;
 }
 
 interface Props {
   start: DateField;
   /** Without it, this is a single date. */
-  end?: DateField & { optional?: boolean };
+  end?: DateField;
+  /** A button in the calendar for having no end, or no dates at all. */
+  clear?: { label: string; both: boolean };
+  /** The first day that makes sense, if that's later than today. */
+  earliest?: string;
+  /** Which side of the fields the calendar lines up with on wide screens. */
+  align?: "left" | "right";
   onChange: (days: Days) => void;
 }
 
 /** One or two dates sharing a calendar, which goes on to the end once the start is chosen. */
-export function DateFields({ start, end, onChange }: Props) {
+export function DateFields({ start, end, clear, earliest = "", align = "left", onChange }: Props) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState<End | null>(null); // null: the calendar is closed
@@ -55,7 +63,7 @@ export function DateFields({ start, end, onChange }: Props) {
     return () => document.removeEventListener("pointerdown", clickedOutside);
   }, [isOpen]);
 
-  const field = (which: End, { label, value, error }: DateField) => (
+  const field = (which: End, { label, value, error, placeholder }: DateField) => (
     <div>
       <span id={`${id}-${which}-label`} className="mb-1 block text-sm text-muted">
         {label}
@@ -72,7 +80,7 @@ export function DateFields({ start, end, onChange }: Props) {
           picking === which ? "border-accent ring-1 ring-accent" : ""
         } ${value ? "" : "text-muted"}`}
       >
-        {value ? formatDay(value) : "Choose a day"}
+        {value ? formatDay(value) : (placeholder ?? "Choose a day")}
       </button>
       <p
         id={`${id}-${which}-error`}
@@ -102,25 +110,28 @@ export function DateFields({ start, end, onChange }: Props) {
         <div
           role="dialog"
           aria-label={picking === "end" ? end?.label : start.label}
-          className="absolute top-full left-0 z-10 mt-1 w-max rounded-lg border border-line bg-card p-3 shadow-lg"
+          className={`absolute top-full left-0 z-10 mt-1 w-max rounded-lg border border-line bg-card p-3 shadow-lg ${
+            align === "right" ? "sm:right-0 sm:left-auto" : ""
+          }`}
         >
           <Calendar
             days={days}
+            earliest={earliest}
             picking={picking}
             pointedAt={pointedAt}
             onPoint={setPointedAt}
             onPick={pick}
           />
-          {picking === "end" && end?.optional && (
+          {clear && (clear.both || picking === "end") && (
             <button
               type="button"
               className="button mt-2"
               onClick={() => {
-                onChange({ ...days, end: "" });
-                finish("end");
+                onChange({ start: clear.both ? "" : days.start, end: "" });
+                finish(picking);
               }}
             >
-              No return
+              {clear.label}
             </button>
           )}
         </div>
@@ -131,18 +142,19 @@ export function DateFields({ start, end, onChange }: Props) {
 
 interface CalendarProps {
   days: Days;
+  earliest: string;
   picking: End;
   pointedAt: string;
   onPoint: (day: string) => void;
   onPick: (day: string) => void;
 }
 
-function Calendar({ days, picking, pointedAt, onPoint, onPick }: CalendarProps) {
+function Calendar({ days, earliest, picking, pointedAt, onPoint, onPick }: CalendarProps) {
   // Only read when the calendar opens, which is always in a browser.
   const [months] = useState(() => (window.matchMedia("(min-width: 640px)").matches ? 2 : 1));
   const [today] = useState(() => toDay(new Date()));
   const shown = shownRange(days, picking, pointedAt);
-  const first = toDate(firstDay(days, picking, today))!;
+  const first = toDate(firstDay(days, picking, earliest > today ? earliest : today))!;
   return (
     <DayPicker
       className="calendar"
@@ -150,7 +162,7 @@ function Calendar({ days, picking, pointedAt, onPoint, onPick }: CalendarProps) 
       autoFocus
       weekStartsOn={1}
       numberOfMonths={months}
-      defaultMonth={toDate(openAt(days))}
+      defaultMonth={toDate(openAt(days) || earliest)}
       startMonth={toDate(today)}
       disabled={{ before: first }}
       selected={{ from: toDate(shown.start), to: toDate(shown.end) }}

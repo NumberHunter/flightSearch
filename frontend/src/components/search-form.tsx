@@ -12,7 +12,7 @@ const TAB_NAMES: Record<Tab, string> = {
 };
 
 type NumberField = "minNights" | "maxNights" | "minWait" | "maxWait";
-type DateName = "depart" | "until" | "returnOn" | "beThere";
+type DateName = "depart" | "until" | "returnOn" | "returnFrom" | "returnUntil" | "beThere";
 
 interface Props {
   initial: SearchForm;
@@ -33,11 +33,12 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
     if (Object.keys(findErrors(form)).length === 0) onSubmit(form);
   }
 
-  const input = (name: NumberField, label: string) => (
+  const input = (name: NumberField, label: string, placeholder?: string) => (
     <Field
       label={label}
       value={form[name]}
       error={errors[name]}
+      placeholder={placeholder}
       onChange={(value) => change({ [name]: value })}
     />
   );
@@ -89,7 +90,8 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
           <DateFields
             key="exact"
             start={date("depart", "Leave on")}
-            end={{ ...date("returnOn", "Return on (optional)"), optional: true }}
+            end={date("returnOn", "Return on (optional)")}
+            clear={{ label: "No return", both: false }}
             onChange={({ start, end }) => change({ depart: start, returnOn: end })}
           />
         )}
@@ -101,7 +103,24 @@ export function SearchFormFields({ initial, showErrors, searching, onSubmit }: P
               end={date("until", "Leave until")}
               onChange={({ start, end }) => change({ depart: start, until: end })}
             />
-            {!form.oneWay && nights}
+            {!form.oneWay && (
+              <>
+                <DateFields
+                  key="return"
+                  start={{ ...date("returnFrom", "Return from (optional)"), placeholder: "Any day" }}
+                  end={{ ...date("returnUntil", "Return until (optional)"), placeholder: "Any day" }}
+                  clear={{ label: "Any day", both: true }}
+                  earliest={form.depart}
+                  align="right"
+                  onChange={({ start, end }) => change({ returnFrom: start, returnUntil: end })}
+                />
+                {input("minNights", "Min nights (optional)", "Any")}
+                {input("maxNights", "Max nights (optional)", "Any")}
+                <p className="col-span-2 text-sm text-muted sm:pt-8">
+                  Enter return dates, nights or both.
+                </p>
+              </>
+            )}
           </>
         )}
         {form.tab === "be_there_on" && (
@@ -166,10 +185,11 @@ interface FieldProps {
   label: string;
   value: string;
   error: string | undefined;
+  placeholder: string | undefined;
   onChange: (value: string) => void;
 }
 
-function Field({ label, value, error, onChange }: FieldProps) {
+function Field({ label, value, error, placeholder, onChange }: FieldProps) {
   const id = useId();
   return (
     <div>
@@ -182,6 +202,7 @@ function Field({ label, value, error, onChange }: FieldProps) {
         min={0}
         step="any"
         value={value}
+        placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
         aria-invalid={error !== undefined}
         aria-describedby={`${id}-error`}

@@ -34,6 +34,7 @@ uv run flightsearch search VAR,SOF LON --depart 2027-01-01:2027-01-31 --stay 3-7
 | One way | `--depart 2027-01-20` |
 | Fixed dates | `--depart 2027-01-20 --return 2027-01-25` |
 | Flexible dates | `--depart 2027-01-01:2027-01-31 --stay 3-7` |
+| Returning within a date range, with or without `--stay` | `--depart 2027-01-01:2027-01-31 --return 2027-01-20:2027-02-10` |
 | Being there for a whole day | `--be-there 2027-01-23 --stay 2-5` |
 | Trips with up to 1 stop each way | add `--stops 1` |
 | Shorter waits at the stop, in hours | add `--connection 2-8` |
