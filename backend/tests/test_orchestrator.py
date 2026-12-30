@@ -181,6 +181,26 @@ async def test_only_connects_where_there_are_flights_on_the_dates() -> None:
     assert not any(call[:2] == ("BTS", "BGY") for call in airline.fare_calls)
 
 
+async def test_connects_at_every_suitable_airport() -> None:
+    near = "VIE BTS BUD PRG KRK KTW WRO POZ BER NUE FMM BRI"
+    also_near = "FCO CIA NAP TSF VCE BLQ PSA ZAG LJU BEG TIA SKP"
+    hubs = [AIRPORTS.get(code) for code in f"{near} {also_near}".split()]
+    flights = [
+        flight
+        for hub in hubs
+        for flight in (
+            leg(SOF, hub, "2026-12-05 08:00", "2026-12-05 09:20"),
+            leg(hub, BGY, "2026-12-05 13:00", "2026-12-05 16:00"),
+            leg(BGY, hub, "2026-12-20 08:00", "2026-12-20 09:20"),
+        )
+    ]
+
+    result = await orchestrator(FakeAirline(flights)).search(request(ExactDates(d(5)), max_stops=1))
+
+    assert set(result.hubs) == set(hubs)
+    assert len(result.trips) == len(hubs)
+
+
 async def test_starts_from_the_end_with_fewer_routes() -> None:
     bts = AIRPORTS.get("BTS")
     airline = FakeAirline(

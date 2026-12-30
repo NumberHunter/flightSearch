@@ -112,6 +112,6 @@ The "Feedback" link at the bottom of the page saves each message in Redis, under
 
 ## Current limits
 
-A stop means two separate tickets: if you miss the second flight, neither airline has to help. Searches with a stop try at most 20 connection airports and only each airline's cheapest flight of the day, so they can miss some trips. A new one can take 20 seconds or more; repeating it is much faster. They run one at a time, so another person's search can make yours wait.
+A stop means two separate tickets: if you miss the second flight, neither airline has to help. Searches with a stop only use each airline's cheapest flight of the day, so they can miss some trips. A new one can take 20 seconds or more; repeating it is much faster. They run one at a time, so another person's search can make yours wait.
 
 If Wizz Air stops working, its API version has probably changed: see `backend/.env.example`.

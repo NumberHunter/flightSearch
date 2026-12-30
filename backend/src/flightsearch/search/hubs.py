@@ -9,8 +9,6 @@ from flightsearch.domain import Airport
 
 # The two flights can add at most 100% to the direct distance.
 MAX_DETOUR = 2.0
-# Every hub needs several fare lookups, so this limits a search's size.
-MAX_HUBS = 20
 
 # An airport at one end of the trip, and one it has a flight to.
 Link = tuple[Airport, Airport]
@@ -21,13 +19,11 @@ def choose_hubs(
     destination_links: Iterable[Link],
     *,
     max_detour: float = MAX_DETOUR,
-    max_hubs: int | None = None,
 ) -> list[Airport]:
     """The airports to connect at, those with the most usable routes first.
 
     Give one link per airline that flies it, so a route two airlines fly counts twice.
     Ties go to the smaller detour. Airports at either end of the trip are never hubs.
-    `max_hubs` keeps only the first ones.
     """
     origins, from_origin = _by_hub(origin_links)
     destinations, from_destination = _by_hub(destination_links)
@@ -41,7 +37,7 @@ def choose_hubs(
         if detour <= max_detour:
             routes = len(from_origin[hub]) + len(from_destination[hub])
             ranked.append((-routes, detour, hub.iata, hub))
-    return [hub for *_, hub in sorted(ranked, key=lambda entry: entry[:3])[:max_hubs]]
+    return [hub for *_, hub in sorted(ranked, key=lambda entry: entry[:3])]
 
 
 def _by_hub(links: Iterable[Link]) -> tuple[set[Airport], dict[Airport, list[Airport]]]:

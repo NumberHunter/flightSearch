@@ -21,13 +21,12 @@ def test_airports_far_out_of_the_way_are_left_out() -> None:
     assert choose_hubs(*links, max_detour=1.5) == []
 
 
-def test_keeps_the_best_connected_then_the_shortest_detour() -> None:
+def test_lists_the_best_connected_first() -> None:
     origins = [(VAR, VIE), (VAR, BTS), (VAR, DTM), (VAR, DTM)]  # two airlines fly to DTM
     destinations = [(BGY, VIE), (BGY, BTS), (BGY, DTM)]
     ranked = choose_hubs(origins, destinations)
     assert ranked[0] == DTM
     assert set(ranked[1:]) == {VIE, BTS}
-    assert choose_hubs(origins, destinations, max_hubs=1) == [DTM]
 
 
 def test_either_end_is_never_a_hub() -> None:

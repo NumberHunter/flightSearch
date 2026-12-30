@@ -48,7 +48,7 @@ from flightsearch.search.constraints import (
     onward_window,
 )
 from flightsearch.search.describe import describe_places, describe_request, why_no_trips
-from flightsearch.search.hubs import MAX_HUBS, Link, choose_hubs
+from flightsearch.search.hubs import Link, choose_hubs
 from flightsearch.search.refresh import FlightRef, RefreshedTrip, refresh_flight
 from flightsearch.search.totals import trip_total
 
@@ -530,12 +530,12 @@ def _direct_routes(
 
 
 async def _fetch_connecting(runs: Sequence[_AirlineRun], plan: _Plan) -> list[Airport]:
-    """Fetch fares by way of up to `MAX_HUBS` airports, and return those airports.
+    """Fetch fares by way of every suitable airport, and return those airports.
 
-    Route lists include seasonal routes, so on their own they'd fill a winter search with
-    summer airports. So one leg of the way out is fetched first, for every possible hub,
-    and only hubs with flights on these dates are considered. It's the leg at the end of
-    the trip with fewer routes, to keep the number of lookups down.
+    There's no limit on how many: one of 20 hid cheaper trips (owner, 2026-12-31).
+    Route lists include seasonal routes, so to save lookups, one leg of the way out is
+    fetched first for every possible hub, and only hubs with flights on these dates get
+    the rest. It's the leg at the end of the trip with fewer routes.
     """
     from_origins = _links(runs, plan.origins)
     from_destinations = _links(runs, plan.destinations)
@@ -562,7 +562,6 @@ async def _fetch_connecting(runs: Sequence[_AirlineRun], plan: _Plan) -> list[Ai
     hubs = choose_hubs(
         flown if origins_first else from_origins,
         from_destinations if origins_first else flown,
-        max_hubs=MAX_HUBS,
     )
     unused = possible.difference(hubs)
     for run in runs:
