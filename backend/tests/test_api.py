@@ -91,6 +91,34 @@ def test_a_search_returns_trips_with_totals(client: TestClient) -> None:
     assert not checked["failed"]
 
 
+def test_a_flexible_search_returns_a_calendar(client: TestClient, airline: FakeAirline) -> None:
+    airline.legs.append(leg(STN, SOF, "2026-12-10 06:00", "2026-12-10 11:00", "30.00"))
+    window = {"start": "2026-12-01", "end": "2026-12-08"}
+    dates = {"type": "flexible", "depart": window, "stay": {"min_nights": 3, "max_nights": 7}}
+
+    calendar = client.post("/searches", json=body(dates)).json()["calendar"]
+
+    [out] = calendar["outbound"]  # shared by both trips, so sent once
+    assert out["legs"][0]["origin"] == "SOF"
+    assert len(calendar["inbound"]) == 2
+    assert calendar["cells"] == [
+        {
+            "day": "2026-12-05",
+            "nights": 4,
+            "trips": [{"outbound": 0, "inbound": 0, "euros": "20.00", "is_estimate": True}],
+        },
+        {
+            "day": "2026-12-05",
+            "nights": 5,
+            "trips": [{"outbound": 0, "inbound": 1, "euros": "40.00", "is_estimate": False}],
+        },
+    ]
+
+
+def test_other_searches_have_no_calendar(client: TestClient) -> None:
+    assert client.post("/searches", json=body()).json()["calendar"] is None
+
+
 @pytest.mark.parametrize(
     "dates",
     [

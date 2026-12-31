@@ -59,6 +59,12 @@ export const tripLegs = (trip: Trip): Leg[] => [
   ...(trip.inbound?.legs ?? []),
 ];
 
+/** Tells trips apart in a list. */
+export const tripKey = (trip: Trip) =>
+  tripLegs(trip)
+    .map((leg) => `${leg.provider} ${leg.origin}-${leg.destination} ${leg.departure}`)
+    .join(", ");
+
 /** When the trip's oldest price was checked. */
 export const oldestCheck = (trip: Trip) =>
   Math.min(...tripLegs(trip).map((leg) => Date.parse(leg.fetched_at)));

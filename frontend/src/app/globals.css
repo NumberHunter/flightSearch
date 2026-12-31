@@ -14,6 +14,13 @@
   --note-soft: light-dark(#faeeda, #3d2803);
   --bad: light-dark(#a32d2d, #f09595);
   --bad-soft: light-dark(#fcebeb, #451616);
+  /* The price calendar, cheapest to most expensive. */
+  --price-1: light-dark(#97c459, #3b6d11);
+  --price-2: light-dark(#c0dd97, #4d6130);
+  --price-3: light-dark(#fbe38e, #75600f);
+  --price-4: light-dark(#f7c1c1, #7a3b3b);
+  --price-5: light-dark(#f09595, #a32d2d);
+  --price-ink: light-dark(#191919, #ffffff);
 }
 
 @theme inline {
@@ -29,6 +36,12 @@
   --color-note-soft: var(--note-soft);
   --color-bad: var(--bad);
   --color-bad-soft: var(--bad-soft);
+  --color-price-1: var(--price-1);
+  --color-price-2: var(--price-2);
+  --color-price-3: var(--price-3);
+  --color-price-4: var(--price-4);
+  --color-price-5: var(--price-5);
+  --color-price-ink: var(--price-ink);
 }
 
 body {

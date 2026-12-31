@@ -16,7 +16,7 @@ from flightsearch.domain import (
     StayRange,
     Trip,
 )
-from flightsearch.search import build_trips
+from flightsearch.search import build_trips, build_trips_and_calendar
 
 SOFIA = frozenset({SOF})
 MILAN = frozenset({BGY, MXP})
@@ -380,3 +380,72 @@ def test_a_return_without_a_rate_keeps_the_trip() -> None:
     )
     returns = [trip.inbound.departure.hour for trip in trips if trip.inbound is not None]
     assert returns == [13, 8]
+
+
+# --- The price calendar ----------------------------------------------------------------
+
+
+def test_the_calendar_covers_trips_that_miss_the_list() -> None:
+    legs = daily(SOF, BGY, d(1), d(3)) + daily(BGY, SOF, d(4), d(5), price="15.00")
+    dates = FlexibleDates(DateWindow(d(1), d(3)), StayRange(2, 3))
+
+    trips, calendar = build_trips_and_calendar(
+        legs, origins=SOFIA, destinations=MILAN, request=request(dates, max_results=1)
+    )
+
+    assert len(trips) == 1
+    assert [(cell.day, cell.nights) for cell in calendar] == [
+        (d(1), 3),
+        (d(2), 2),
+        (d(2), 3),
+        (d(3), 2),
+    ]
+    assert all(price(cell.trips[0]) == Decimal("35.00") for cell in calendar)
+
+
+def test_a_calendar_cell_keeps_its_five_cheapest() -> None:
+    prices = ["70", "10", "60", "20", "50", "30", "40"] * 4  # enough to be trimmed on the way
+    legs = [
+        leg(SOF, BGY, f"2026-12-02 11:{minute:02}", "2026-12-02 12:35", amount)
+        for minute, amount in enumerate(prices)
+    ]
+
+    _, [cell] = build_trips_and_calendar(
+        legs,
+        origins=SOFIA,
+        destinations=MILAN,
+        request=request(FlexibleDates(DateWindow(d(1), d(5)))),
+    )
+
+    assert (cell.day, cell.nights) == (d(2), None)
+    assert [price(trip) for trip in cell.trips] == [
+        Decimal(amount) for amount in (10, 10, 10, 10, 20)
+    ]
+
+
+def test_the_calendar_leaves_out_prices_it_cannot_compare() -> None:
+    legs = [
+        leg(SOF, BGY, "2026-12-01 11:30", "2026-12-01 12:35", None),
+        leg(SOF, BGY, "2026-12-02 11:30", "2026-12-02 12:35", "900", currency="RSD"),
+    ]
+
+    trips, calendar = build_trips_and_calendar(
+        legs,
+        origins=SOFIA,
+        destinations=MILAN,
+        request=request(FlexibleDates(DateWindow(d(1), d(5)))),
+    )
+
+    assert len(trips) == 2
+    assert calendar == []
+
+
+def test_only_flexible_dates_have_a_calendar() -> None:
+    _, calendar = build_trips_and_calendar(
+        daily(SOF, BGY, d(1), d(1)),
+        origins=SOFIA,
+        destinations=MILAN,
+        request=request(ExactDates(d(1))),
+    )
+
+    assert calendar == []

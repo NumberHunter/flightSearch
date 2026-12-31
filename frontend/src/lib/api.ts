@@ -3,6 +3,8 @@
 import type { components } from "./api-types";
 
 type Schemas = components["schemas"];
+export type Calendar = Schemas["CalendarOut"];
+export type CalendarCell = Schemas["CalendarCellOut"];
 export type Connection = Schemas["ConnectionOut"];
 export type Leg = Schemas["LegOut"];
 export type Money = Schemas["MoneyOut"];

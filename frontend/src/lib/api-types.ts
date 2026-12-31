@@ -138,6 +138,47 @@ export interface components {
             depart?: components["schemas"]["WindowIn"] | null;
         };
         /**
+         * CalendarCellOut
+         * @description The cheapest trips for one departure day and number of nights, cheapest first.
+         */
+        CalendarCellOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Nights */
+            nights: number | null;
+            /** Trips */
+            trips: components["schemas"]["CalendarTripOut"][];
+        };
+        /**
+         * CalendarOut
+         * @description Each journey is listed once, because many trips share it.
+         */
+        CalendarOut: {
+            /** Outbound */
+            outbound: components["schemas"]["JourneyOut"][];
+            /** Inbound */
+            inbound: components["schemas"]["JourneyOut"][];
+            /** Cells */
+            cells: components["schemas"]["CalendarCellOut"][];
+        };
+        /**
+         * CalendarTripOut
+         * @description `outbound` and `inbound` are positions in the calendar's lists of journeys.
+         */
+        CalendarTripOut: {
+            /** Outbound */
+            outbound: number;
+            /** Inbound */
+            inbound: number | null;
+            /** Euros */
+            euros: string;
+            /** Is Estimate */
+            is_estimate: boolean;
+        };
+        /**
          * ConnectionIn
          * @description Which waits between two flights to allow. Overnight means any time between
          *     midnight and 05:00.
@@ -412,10 +453,12 @@ export interface components {
          * SearchOut
          * @description `airlines` explains an empty result: no routes means nobody flies there direct.
          *     `connection_airports` are where stops were tried. `search_id` finds it in the log.
+         *     `calendar` is null if the dates aren't flexible or there's nothing to show in it.
          */
         SearchOut: {
             /** Trips */
             trips: components["schemas"]["TripOut"][];
+            calendar: components["schemas"]["CalendarOut"] | null;
             /** Warnings */
             warnings: string[];
             /** Airlines */

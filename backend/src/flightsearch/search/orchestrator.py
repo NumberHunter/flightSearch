@@ -40,7 +40,7 @@ from flightsearch.logs import count_saved_lookups, fields
 from flightsearch.providers.base import ProviderError, RefreshableProvider
 from flightsearch.providers.http import utc_now
 from flightsearch.reference import ExchangeRateError, LocationResolver
-from flightsearch.search.builder import build_trips
+from flightsearch.search.builder import CalendarCell, build_trips_and_calendar
 from flightsearch.search.constraints import (
     FetchWindows,
     arrival_day_offset,
@@ -101,6 +101,7 @@ class SearchResult:
     rates: ExchangeRates | None
     seconds: float
     hubs: tuple[Airport, ...] = ()  # where connections were tried, best connected first
+    calendar: tuple[CalendarCell, ...] = ()  # by day, then nights; only for flexible dates
 
     @property
     def routes(self) -> frozenset[Route]:
@@ -318,7 +319,7 @@ class Orchestrator:
         now = self._clock()
         legs = [leg for run in runs for leg in run.legs if leg.departure > now]
         warnings += _currency_warnings(legs, rates)
-        trips = build_trips(
+        trips, calendar = build_trips_and_calendar(
             legs,
             origins=plan.origins,
             destinations=plan.destinations,
@@ -326,7 +327,15 @@ class Orchestrator:
             rates=rates,
         )
         seconds = time.perf_counter() - started
-        result = SearchResult(tuple(trips), tuple(warnings), reports, rates, seconds, tuple(hubs))
+        result = SearchResult(
+            trips=tuple(trips),
+            warnings=tuple(warnings),
+            airlines=reports,
+            rates=rates,
+            seconds=seconds,
+            hubs=tuple(hubs),
+            calendar=tuple(calendar),
+        )
         _log_search(request, plan, result, legs, saved=saved.total(), waited=waited)
         return result
 

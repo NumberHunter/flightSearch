@@ -6,6 +6,7 @@ times are local to each airport, with their UTC offset.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Annotated, Literal, Self
 
@@ -40,6 +41,7 @@ from flightsearch.domain.search_request import (
 from flightsearch.reference import AirportRepository, LocationResolver
 from flightsearch.search import (
     AirlineReport,
+    CalendarCell,
     FlightRef,
     RefreshedTrip,
     SearchResult,
@@ -303,6 +305,65 @@ class TripOut(BaseModel):
         )
 
 
+class CalendarTripOut(BaseModel):
+    """`outbound` and `inbound` are positions in the calendar's lists of journeys."""
+
+    outbound: int
+    inbound: int | None
+    euros: str
+    is_estimate: bool
+
+
+class CalendarCellOut(BaseModel):
+    """The cheapest trips for one departure day and number of nights, cheapest first."""
+
+    day: date
+    nights: int | None
+    trips: list[CalendarTripOut]
+
+
+class CalendarOut(BaseModel):
+    """Each journey is listed once, because many trips share it."""
+
+    outbound: list[JourneyOut]
+    inbound: list[JourneyOut]
+    cells: list[CalendarCellOut]
+
+    @classmethod
+    def of(cls, cells: Sequence[CalendarCell], rates: ExchangeRates | None) -> Self:
+        outbound, inbound = _JourneyList(), _JourneyList()
+
+        def trip_out(trip: Trip) -> CalendarTripOut:
+            total = trip_total(trip, rates)
+            assert total.euros is not None  # the calendar only has trips priced in euros
+            return CalendarTripOut(
+                outbound=outbound.position(trip.outbound),
+                inbound=None if trip.inbound is None else inbound.position(trip.inbound),
+                euros=str(total.euros.amount),
+                is_estimate=total.is_estimate,
+            )
+
+        cells_out = [
+            CalendarCellOut(day=cell.day, nights=cell.nights, trips=[*map(trip_out, cell.trips)])
+            for cell in cells
+        ]
+        return cls(outbound=outbound.journeys, inbound=inbound.journeys, cells=cells_out)
+
+
+class _JourneyList:
+    """Journeys in the order they're first used. The builder reuses the same objects."""
+
+    def __init__(self) -> None:
+        self.journeys: list[JourneyOut] = []
+        self._positions: dict[int, int] = {}
+
+    def position(self, journey: Journey) -> int:
+        if id(journey) not in self._positions:
+            self._positions[id(journey)] = len(self.journeys)
+            self.journeys.append(JourneyOut.of(journey))
+        return self._positions[id(journey)]
+
+
 class RouteOut(BaseModel):
     origin: str
     destination: str
@@ -331,9 +392,11 @@ class AirlineOut(BaseModel):
 
 class SearchOut(BaseModel):
     """`airlines` explains an empty result: no routes means nobody flies there direct.
-    `connection_airports` are where stops were tried. `search_id` finds it in the log."""
+    `connection_airports` are where stops were tried. `search_id` finds it in the log.
+    `calendar` is null if the dates aren't flexible or there's nothing to show in it."""
 
     trips: list[TripOut]
+    calendar: CalendarOut | None
     warnings: list[str]
     airlines: list[AirlineOut]
     connection_airports: list[str]
@@ -344,6 +407,7 @@ class SearchOut(BaseModel):
     def of(cls, result: SearchResult, search_id: str | None = None) -> Self:
         return cls(
             trips=[TripOut.of(trip, result.rates) for trip in result.trips],
+            calendar=CalendarOut.of(result.calendar, result.rates) if result.calendar else None,
             warnings=list(result.warnings),
             airlines=[AirlineOut.of(report) for report in result.airlines],
             connection_airports=[hub.iata for hub in result.hubs],

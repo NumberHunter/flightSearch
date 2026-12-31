@@ -6,19 +6,21 @@ Pure and synchronous: no I/O, no clock. The orchestrator fetches legs and calls
 Stages:
 1. Journeys: each direction's legs become candidate journeys (`journeys.py`).
 2. Constraints: the date mode becomes checks on journeys and pairs (`constraints.py`).
-3. Pairing and ranking: outbound x return journeys that pass every check, ranked.
+3. Pairing and ranking: outbound x return journeys that pass every check, ranked. The same
+   pass fills the price calendar for flexible dates.
 """
 
 from __future__ import annotations
 
-import heapq
 from collections.abc import Iterable, Iterator
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 
 from flightsearch.domain import (
     Airport,
     ExchangeRates,
+    FlexibleDates,
     Journey,
     Leg,
     SearchRequest,
@@ -34,6 +36,18 @@ _PRICED, _NOT_COMPARABLE, _CHECK = 0, 1, 2
 
 RankKey = tuple[int, Decimal, tuple[tuple[str, Decimal], ...], datetime, datetime]
 
+# How many trips the page can show for one departure day and length of stay.
+TRIPS_PER_CELL = 5
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarCell:
+    """The cheapest trips leaving on `day` and staying `nights` (None if one-way)."""
+
+    day: date
+    nights: int | None
+    trips: tuple[Trip, ...]  # cheapest first, never empty
+
 
 def build_trips(
     legs: Iterable[Leg],
@@ -43,7 +57,22 @@ def build_trips(
     request: SearchRequest,
     rates: ExchangeRates | None = None,
 ) -> list[Trip]:
-    """The best `request.max_results` trips that can be made from `legs`.
+    """The trips from `build_trips_and_calendar`, without the calendar."""
+    trips, _ = build_trips_and_calendar(
+        legs, origins=origins, destinations=destinations, request=request, rates=rates
+    )
+    return trips
+
+
+def build_trips_and_calendar(
+    legs: Iterable[Leg],
+    *,
+    origins: frozenset[Airport],
+    destinations: frozenset[Airport],
+    request: SearchRequest,
+    rates: ExchangeRates | None = None,
+) -> tuple[list[Trip], list[CalendarCell]]:
+    """The best `request.max_results` trips that can be made from `legs`, and the calendar.
 
     `origins` and `destinations` are the request's resolved location sets; they must
     not overlap, since each leg's direction is decided by which set it starts in.
@@ -53,6 +82,9 @@ def build_trips(
     currency `rates` can't convert (any but EUR if there are no rates); then the "check
     price" trips, by the sum of the prices that are known. Ties go to the earlier
     departure.
+
+    The calendar covers every trip, not only the best, by day and nights. Only flexible
+    dates have one. It leaves out trips whose whole price isn't known in euros.
     """
     if not origins or not destinations:
         raise ValueError("Origins and destinations must each have at least one airport")
@@ -79,14 +111,54 @@ def build_trips(
     if constraints.round_trip:
         inbound = [j for j in journeys(destinations, origins) if constraints.accepts_inbound(j)]
 
-    candidates = _pair(outbound, inbound, constraints)
-    return heapq.nsmallest(request.max_results, candidates, key=lambda trip: rank_key(trip, rates))
+    best = _Cheapest(request.max_results)
+    cells: dict[tuple[date, int], _Cheapest] = {}
+    has_calendar = isinstance(request.dates, FlexibleDates)
+    for trip in _pair(outbound, inbound, constraints):
+        key = rank_key(trip, rates)
+        best.add(key, trip)
+        if has_calendar and key[0] == _PRICED:
+            cell = (trip.outbound.departure.date(), -1 if trip.nights is None else trip.nights)
+            if cell not in cells:
+                cells[cell] = _Cheapest(TRIPS_PER_CELL)
+            cells[cell].add(key, trip)
+    calendar = [
+        CalendarCell(day, None if nights < 0 else nights, tuple(cells[day, nights].trips()))
+        for day, nights in sorted(cells)
+    ]
+    return best.trips(), calendar
+
+
+class _Cheapest:
+    """Keeps the `limit` best trips added. The first added wins a tie."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._kept: list[tuple[RankKey, Trip]] = []
+        self._worst: RankKey | None = None  # once full, only better trips are kept
+
+    def add(self, key: RankKey, trip: Trip) -> None:
+        if self._worst is not None and key >= self._worst:
+            return
+        self._kept.append((key, trip))
+        if len(self._kept) >= 4 * self._limit:
+            self._trim()
+
+    def trips(self) -> list[Trip]:
+        self._trim()
+        return [trip for _, trip in self._kept]
+
+    def _trim(self) -> None:
+        self._kept.sort(key=lambda item: item[0])
+        del self._kept[self._limit :]
+        if len(self._kept) == self._limit:
+            self._worst = self._kept[-1][0]
 
 
 def _pair(
     outbound: list[Journey], inbound: list[Journey], constraints: Constraints
 ) -> Iterator[Trip]:
-    """Every trip passing the constraints. A generator, so only the best are kept."""
+    """Every trip passing the constraints. A generator, so they needn't all be kept."""
     if not constraints.round_trip:
         yield from (Trip(journey) for journey in outbound)
         return

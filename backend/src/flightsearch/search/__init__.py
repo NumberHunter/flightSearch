@@ -1,6 +1,11 @@
 """Search: the itinerary builder (pure) and the orchestrator that feeds it."""
 
-from flightsearch.search.builder import build_trips, rank_key
+from flightsearch.search.builder import (
+    CalendarCell,
+    build_trips,
+    build_trips_and_calendar,
+    rank_key,
+)
 from flightsearch.search.constraints import (
     Constraints,
     FetchWindows,
@@ -27,6 +32,7 @@ from flightsearch.search.totals import TripTotal, trip_total
 __all__ = [
     "AirlineReport",
     "AllAirlinesFailedError",
+    "CalendarCell",
     "Constraints",
     "FetchWindows",
     "FlightRef",
@@ -41,6 +47,7 @@ __all__ = [
     "TripTotal",
     "build_journeys",
     "build_trips",
+    "build_trips_and_calendar",
     "choose_hubs",
     "compile_constraints",
     "describe_request",

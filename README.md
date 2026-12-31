@@ -18,6 +18,8 @@ npm run dev
 
 Then open http://127.0.0.1:3000. Each search has its own address, so you can bookmark or reload it. `npm install` is only needed the first time.
 
+A flexible search also shows a price calendar: the cheapest trip for each departure day, from green (cheap) to red (expensive). Pick a day to see its trips.
+
 ## Searching from the command line
 
 You need [uv](https://docs.astral.sh/uv/). Docker is optional: it runs the price cache, which makes repeated searches faster.
