@@ -18,6 +18,7 @@ PRICE_TTL_LATER = timedelta(hours=12)  # 91 days or more
 
 ROUTES_TTL = timedelta(hours=24)
 RATES_TTL = timedelta(hours=6)  # the ECB publishes once per working day
+WIZZAIR_VERSION_TTL = timedelta(days=90)  # replaced long before that
 
 
 def flight_ttl(day: date, today: date) -> timedelta:

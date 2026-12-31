@@ -22,10 +22,9 @@ convert them: ranking uses `ExchangeRates`. To keep that currency per route, eve
 request carries exactly one route, because Wizz Air prices a whole request in the
 first route's currency.
 
-The API version in the URL changes often, and an outdated one gets HTTP 404. Reading
-it from the homepage doesn't work: the homepage answers non-browser clients with
-HTTP 405. So the version is a setting (`WIZZAIR_API_VERSION`, passed in as
-`api_version`), and a 404 raises an error that says to update it.
+The API version in the URL changes often. `version.py` finds the new one when the old
+one stops working, starting from a setting (`WIZZAIR_API_VERSION`, passed in as
+`api_version`).
 
 Each endpoint has a saved real response in `tests/fixtures/wizzair/`.
 """
@@ -37,6 +36,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from types import TracebackType
 from typing import Self
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -57,6 +57,7 @@ from flightsearch.providers.wizzair.parsing import (
     timetable_has_flights,
     validation_codes,
 )
+from flightsearch.providers.wizzair.version import GUESS_INTERVAL, ApiVersion, VersionStore
 
 # The fallback when WIZZAIR_API_VERSION isn't set (see `flightsearch.settings`). Read from the
 # homepage's `window.__NUXT__.config.apiUrl` on 2026-12-25; it changes every few days.
@@ -73,6 +74,10 @@ NO_ROUTE = "InvalidMarket"  # the validation code for a route Wizz Air doesn't f
 # after two bursts of 10 requests, the second started 0.15 s apart, all got HTTP 200.
 # Revisit before any public deployment.
 DEFAULT_REQUEST_INTERVAL = 0.15
+
+# A route flown all year, for checking whether an API version works.
+CHECK_ORIGIN = Airport("SOF", "Sofia", "Sofia", "BG", 42.70, 23.41, ZoneInfo("Europe/Sofia"))
+CHECK_DESTINATION = Airport("LTN", "Luton", "London", "GB", 51.87, -0.37, ZoneInfo("Europe/London"))
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +121,8 @@ class WizzAirProvider:
         max_retry_after_wait: float = MAX_RETRY_AFTER_WAIT,
         clock: Callable[[], datetime] = utc_now,
         api_version: str = DEFAULT_API_VERSION,
+        version_store: VersionStore | None = None,
+        guess_interval: float = GUESS_INTERVAL,
     ) -> None:
         self._http = ProviderHttpClient(
             self.provider,
@@ -129,7 +136,13 @@ class WizzAirProvider:
         )
         self._client = self._http.client
         self._clock = clock
-        self._api_version = api_version
+        self._version = ApiVersion(
+            api_version,
+            works=self._version_works,
+            store=version_store,
+            clock=clock,
+            guess_interval=guess_interval,
+        )
         self._route_map: object | None = None
         self._durations: dict[str, dict[str, timedelta]] = {}  # origin -> destination -> duration
         self._refetched_for: set[tuple[str, str]] = set()  # routes already given their refetch
@@ -254,21 +267,7 @@ class WizzAirProvider:
         self, origin: Airport, destination: Airport, start: date, end: date
     ) -> object | None:
         """One window of one route. None if Wizz Air says the route doesn't exist."""
-        body = {
-            # Exactly one route: Wizz Air prices a whole request in the first route's currency.
-            "flightList": [
-                {
-                    "departureStation": origin.iata,
-                    "arrivalStation": destination.iata,
-                    "from": start.isoformat(),
-                    "to": end.isoformat(),
-                }
-            ],
-            "priceType": "regular",
-            "adultCount": 1,
-            "childCount": 0,
-            "infantCount": 0,
-        }
+        body = _timetable_body(origin, destination, start, end)
         response = await self._api("POST", TIMETABLE_PATH, json=body)
         if response.status_code == 400:
             codes = validation_codes(_json_or_none(response))
@@ -327,17 +326,60 @@ class WizzAirProvider:
     async def _api(
         self, method: str, path: str, *, params: dict[str, str] | None = None, json: object = None
     ) -> httpx.Response:
-        """A request to the versioned API. HTTP 404 means the version is outdated."""
-        url = API_URL.format(version=self._api_version, path=path)
-        response = await self._http.send(method, url, params=params, json=json)
+        """A request to the versioned API, with whichever version works."""
+
+        async def request(version: str) -> httpx.Response:
+            url = API_URL.format(version=version, path=path)
+            return await self._http.send(method, url, params=params, json=json)
+
+        return await self._version.send(request)
+
+    async def _version_works(self, version: str) -> bool:
+        """Whether this version has flights we can read. A new version could change the
+        format, and then it's no use to us."""
+        today = self._clock().date()
+        end = today + timedelta(days=MAX_DAYS_PER_REQUEST - 1)
+        response = await self._http.send(
+            "POST",
+            API_URL.format(version=version, path=TIMETABLE_PATH),
+            json=_timetable_body(CHECK_ORIGIN, CHECK_DESTINATION, today, end),
+        )
         if response.status_code == 404:
-            raise ProviderResponseError(
-                self.provider,
-                f"{url} returned HTTP 404: API version {self._api_version} is probably "
-                "outdated. Find the current one in the apiUrl on wizzair.com's homepage "
-                "and set WIZZAIR_API_VERSION to it (the api_version argument).",
+            return False
+        try:
+            flights = parse_timetable(
+                self._http.decode_json(response, TIMETABLE_PATH),
+                origin=CHECK_ORIGIN,
+                destination=CHECK_DESTINATION,
+                duration=timedelta(hours=3),  # only the shape matters here
+                fetched_at=self._clock(),
             )
-        return response
+        except (ProviderRequestError, ProviderResponseError) as exc:
+            logger.warning("Wizz Air's API version %s exists but can't be read: %s", version, exc)
+            return False
+        if not flights:
+            logger.warning("Wizz Air's API version %s exists but shows no flights", version)
+        return bool(flights)
+
+
+def _timetable_body(
+    origin: Airport, destination: Airport, start: date, end: date
+) -> dict[str, object]:
+    return {
+        # Exactly one route: Wizz Air prices a whole request in the first route's currency.
+        "flightList": [
+            {
+                "departureStation": origin.iata,
+                "arrivalStation": destination.iata,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+            }
+        ],
+        "priceType": "regular",
+        "adultCount": 1,
+        "childCount": 0,
+        "infantCount": 0,
+    }
 
 
 def _json_or_none(response: httpx.Response) -> object:

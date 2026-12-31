@@ -11,7 +11,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import cache, partial
 
-from flightsearch.cache import CachedProvider, RedisCache, cached_exchange_rates
+from flightsearch.cache import (
+    CachedProvider,
+    RedisCache,
+    SavedWizzAirVersion,
+    cached_exchange_rates,
+)
 from flightsearch.providers.easyjet import EasyJetProvider
 from flightsearch.providers.ryanair import RyanairProvider
 from flightsearch.providers.wizzair import WizzAirProvider
@@ -49,7 +54,10 @@ async def open_orchestrator(settings: Settings) -> AsyncIterator[Orchestrator]:
     try:
         async with (
             RyanairProvider() as ryanair,
-            WizzAirProvider(api_version=settings.wizzair_api_version) as wizzair,
+            WizzAirProvider(
+                api_version=settings.wizzair_api_version,
+                version_store=SavedWizzAirVersion(redis),
+            ) as wizzair,
             EasyJetProvider() as easyjet,
         ):
             providers = [

@@ -19,6 +19,7 @@ VERSION = "v1"
 # In place of a currency code, for providers that ignore the requested currency (Wizz Air).
 NATIVE_CURRENCY = "native"
 RATES_KEY = f"{VERSION}:rates:ecb"
+WIZZAIR_VERSION_KEY = f"{VERSION}:api-version:wizzair"
 
 
 def lookup_key(

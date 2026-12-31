@@ -78,7 +78,7 @@ docker compose --profile app up --build
    | Variable | Value |
    |---|---|
    | `REDIS_URL` | `${{Redis.REDIS_URL}}` |
-   | `WIZZAIR_API_VERSION` | the current version; see `backend/.env.example` |
+   | `WIZZAIR_API_VERSION` | optional: where to start looking for the version; see `backend/.env.example` |
 
 3. Add the repository again. Name it `web`, set its root directory to `/frontend`, and add these variables. Then generate a public address for it, on port 3000.
 
@@ -91,7 +91,7 @@ docker compose --profile app up --build
 4. Set all three services to the same region, and keep `api` at one replica: the limits on requests to the airlines only hold within one process.
 5. Turn on **Wait for CI** for `api` and `web`, so a push is only deployed once its tests pass.
 
-To replace the secret link, change `ACCESS_KEY`. The old link and everyone who used it stop working. If Wizz Air stops working, update `WIZZAIR_API_VERSION`.
+To replace the secret link, change `ACCESS_KEY`. The old link and everyone who used it stop working. When Wizz Air changes its API version, the app finds the new one itself. If it can't, Wizz Air flights are missing from searches, with a warning, until you set `WIZZAIR_API_VERSION`.
 
 ### Reading the log
 
@@ -115,4 +115,4 @@ The "Feedback" link at the bottom of the page saves each message in Redis, under
 
 A stop means two separate tickets: if you miss the second flight, neither airline has to help. Searches with a stop only use each airline's cheapest flight of the day, so they can miss some trips. A new one can take 20 seconds or more; repeating it is much faster. They run one at a time, so another person's search can make yours wait.
 
-If Wizz Air stops working, its API version has probably changed: see `backend/.env.example`.
+If Wizz Air stays unavailable, its API version may have changed to one the app couldn't guess: see `backend/.env.example`.

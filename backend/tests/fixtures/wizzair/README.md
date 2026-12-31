@@ -49,8 +49,9 @@ according to the `flywizz` library. It isn't needed.
 - **Adapter behaviour (owner, 2026-12-07 and 2026-12-25):** the version is a manual setting,
   the environment variable `WIZZAIR_API_VERSION` (see `backend/.env.example`), passed in as
   `WizzAirProvider(api_version=...)`. The fallback in the code is the version last read from the
-  homepage (`29.33.0` on 2026-12-25; the fixtures are from `29.29.0`). A 404 raises an error
-  saying to look up the current version in the homepage's `apiUrl` and update the setting.
+  homepage (`29.33.0` on 2026-12-25; the fixtures are from `29.29.0`).
+- **Since 2026-12-31**, a 404 makes the adapter try the likely next versions (`version.py`).
+  Only if none works does it raise an error saying to update the setting.
 - `https://www.wizzair.com/buildnumber`, which older libraries use, now returns
   404.
 

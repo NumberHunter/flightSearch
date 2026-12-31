@@ -67,7 +67,11 @@ def body(call: Any) -> Any:
 async def wizz() -> AsyncIterator[WizzAirProvider]:
     async with httpx.AsyncClient() as client:
         yield WizzAirProvider(
-            client, rate_limiter=RateLimiter(0), backoff_seconds=0, clock=lambda: NOW
+            client,
+            rate_limiter=RateLimiter(0),
+            backoff_seconds=0,
+            clock=lambda: NOW,
+            guess_interval=0,
         )
 
 
@@ -199,7 +203,7 @@ async def test_other_validation_errors_raise(
 async def test_an_outdated_api_version_says_so(
     wizz: WizzAirProvider, respx_mock: respx.MockRouter
 ) -> None:
-    respx_mock.post(TIMETABLE).respond(404, text="<html>Not found</html>")
+    respx_mock.post(url__regex="/search/timetableV2$").respond(404, text="<html>Not found</html>")
 
     with pytest.raises(ProviderResponseError, match="WIZZAIR_API_VERSION"):
         await wizz.get_daily_fares(VAR, BGY, date(2027, 2, 1), date(2027, 3, 14))
